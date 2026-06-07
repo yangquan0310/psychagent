@@ -1,0 +1,236 @@
+# =============================================================
+# 心理学实验/问卷 AI Agent 平台 — 开发环境
+# =============================================================
+# 端口速查：
+#   🟡 5173   - Vue 3 前端（Vite dev）
+#   🟡 4000   - Node.js 后端 API
+#   🟡 9229   - Node.js inspector（VSCode/Chrome 调试后端）
+#   🟡 7777   - Hermes AI Agent runtime
+#   🟡 5432   - PostgreSQL
+#   🟡 11434  - Ollama LLM
+#   🟡 8080   - Adminer
+# =============================================================
+# 目录结构：
+#   .
+#   ├── compose.yaml
+#   ├── .env
+#   ├── frontend/               ← Vue 3 + Vite（待填充）
+#   ├── backend/                ← Node.js API（待填充）
+#   └── .hermes/                ← AI Agent 核心环境
+# =============================================================
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+
+  # ===========================================================
+  # 1. 前端 — Vue 3 + Vite
+  #    🟡 5173
+  # ===========================================================
+  frontend:
+    image: node:22-alpine
+    container_name: psych-frontend
+    restart: unless-stopped
+    ports:
+      - "5173:5173"                # 🟡 Vite dev server
+    working_dir: /app
+    volumes:
+      # 源码挂载 → 改代码即热重载
+      - ./frontend:/app
+      # node_modules 走命名卷 → 避免主机平台与容器平台不兼容
+      - frontend-node-modules:/app/node_modules
+      - pnpm-store:/root/.local/share/pnpm/store
+    environment:
+      - NODE_ENV=development
+      # 容器内通过服务名访问后端和 Hermes
+      - VITE_API_BASE_URL=http://backend:4000
+      - VITE_HERMES_URL=http://hermes:7777
+      # Vite 允许外部访问
+      - HOST=0.0.0.0
+    command: >
+      sh -c "
+        corepack enable &&
+        (test -d node_modules || pnpm install) &&
+        pnpm dev
+      "
+    depends_on:
+      - backend
+      - hermes
+    logging: *default-logging
+    networks:
+      - psych-net
+
+  # ===========================================================
+  # 2. 后端 — Node.js API
+  #    🟡 4000 + 9229 (Node inspector)
+  # ===========================================================
+  backend:
+    image: node:22-alpine
+    container_name: psych-backend
+    restart: unless-stopped
+    ports:
+      - "4000:4000"                # 🟡 API server
+      - "9229:9229"                # Node inspector（VSCode/Chrome 调试用）
+    working_dir: /app
+    volumes:
+      - ./backend:/app
+      - backend-node-modules:/app/node_modules
+      - pnpm-store:/root/.local/share/pnpm/store
+    environment:
+      - NODE_ENV=development
+      - NODE_OPTIONS=--inspect=0.0.0.0:9229
+      # 业务侧连接
+      - DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      - OLLAMA_BASE_URL=http://ollama:11434
+      # 业务后端把 AI 相关的事情都委托给 Hermes
+      - HERMES_URL=http://hermes:7777
+    command: >
+      sh -c "
+        corepack enable &&
+        (test -d node_modules || pnpm install) &&
+        pnpm dev
+      "
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ollama:
+        condition: service_started
+      hermes:
+        condition: service_started
+    logging: *default-logging
+    networks:
+      - psych-net
+
+  # ===========================================================
+  # 3. Hermes — AI Agent 核心运行环境
+  #    🟡 7777
+  #    独立容器，承载 prompt 模板、工具注册、对话记忆、推理循环。
+  #    业务后端通过 HTTP/RPC 调用，前端如需直接对话可经后端代理。
+  # ===========================================================
+  hermes:
+    image: node:22-alpine
+    container_name: psych-hermes
+    restart: unless-stopped
+    ports:
+      - "7777:7777"                # 🟡 Agent runtime HTTP/RPC
+    working_dir: /hermes
+    volumes:
+      - ./.hermes:/hermes
+      - hermes-node-modules:/hermes/node_modules
+      - hermes-data:/hermes/data
+      - pnpm-store:/root/.local/share/pnpm/store
+    environment:
+      - NODE_ENV=development
+      - HERMES_PORT=7777
+      - HERMES_HOST=0.0.0.0
+      # Agent 需要直接访问 DB / LLM
+      - DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      - OLLAMA_BASE_URL=http://ollama:11434
+    command: >
+      sh -c "
+        corepack enable &&
+        (test -d node_modules || pnpm install) &&
+        pnpm dev
+      "
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ollama:
+        condition: service_started
+    logging: *default-logging
+    networks:
+      - psych-net
+
+  # ===========================================================
+  # 4. PostgreSQL — 数据库
+  #    🟡 5432
+  # ===========================================================
+  postgres:
+    image: postgres:16-alpine
+    container_name: psych-postgres
+    restart: unless-stopped
+    ports:
+      - "5432:5432"                # 🟡 开发期暴露到主机
+    environment:
+      - POSTGRES_DB=${POSTGRES_DB}
+      - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      # 首次启动自动跑初始化 SQL（可选：建表、灌种子数据）
+      # - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    logging: *default-logging
+    networks:
+      - psych-net
+
+  # ===========================================================
+  # 5. Ollama — 本地 LLM 推理
+  #    🟡 11434
+  # ===========================================================
+  ollama:
+    image: ollama/ollama:latest
+    container_name: psych-ollama
+    restart: unless-stopped
+    ports:
+      - "11434:11434"              # 🟡 LLM API
+    volumes:
+      - ollama-data:/root/.ollama
+    environment:
+      - OLLAMA_KEEP_ALIVE=24h
+      - OLLAMA_HOST=0.0.0.0
+    # NVIDIA GPU 主机取消下方注释：
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+    logging: *default-logging
+    networks:
+      - psych-net
+
+  # ===========================================================
+  # 6. Adminer — 数据库管理 UI（开发期好用，可选）
+  #    🟡 8080
+  # ===========================================================
+  adminer:
+    image: adminer:latest
+    container_name: psych-adminer
+    restart: unless-stopped
+    ports:
+      - "8080:8080"                # 🟡 数据库管理 UI
+    environment:
+      - ADMINER_DEFAULT_SERVER=postgres
+      - ADMINER_DESIGN=nette
+    depends_on:
+      postgres:
+        condition: service_healthy
+    logging: *default-logging
+    networks:
+      - psych-net
+
+# =============================================================
+# 网络 & 卷
+# =============================================================
+networks:
+  psych-net:
+    driver: bridge
+
+volumes:
+  postgres-data:
+  ollama-data:
+  frontend-node-modules:
+  backend-node-modules:
+  hermes-node-modules:
+  hermes-data:
+  pnpm-store:

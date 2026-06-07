@@ -1,0 +1,204 @@
+# 心理学实验 / 问卷 AI Agent 平台
+
+> 面向心理学研究场景的本地化 AI Agent 平台：动态生成实验范式、推送问卷、采集作答与行为数据，并对结果做基础分析。被试数据完全留在本机容器内，不出网。
+
+---
+
+## 项目做什么
+
+把"实验/问卷设计 + 被试交互 + 数据采集 + AI 推理"整合到一套可一键拉起的本地开发环境里：
+
+- **完全本地化**：数据库、LLM 推理、Agent runtime 都跑在本机容器内，敏感数据不出网
+- **前后端分离**：Vue 3 前端 + Node.js 后端，职责清晰、便于多人协作
+- **独立 AI Agent 运行时**：Hermes 容器承载 prompt 模板、工具注册、对话记忆，与业务后端解耦
+- **开箱即用的可观测性**：Node inspector、Adminer、Ollama 端口均暴露到主机
+
+典型使用场景：研究者在前端设计一份 Stroop 任务或李克特问卷 → 后端落库 → 被试在前端作答 → 后端把作答片段发给 Hermes → Hermes 调 Ollama 生成反馈/分析/追问 → 结果回写到 DB。
+
+---
+
+## 架构
+
+```
+┌─────────────┐     HTTP      ┌─────────────┐     HTTP      ┌─────────────┐
+│  Frontend   │ ────────────▶ │   Backend   │ ────────────▶│   Hermes    │
+│  Vue 3      │               │  Node.js    │              │  AI Agent   │
+│  Vite 5173  │ ◀──────────── │  API 4000   │ ◀────────────│  Runtime    │
+└─────────────┘     JSON      └─────────────┘              └──────┬──────┘
+                                                                   │
+                                       ┌───────────────────────────┼───────────────────────────┐
+                                       ▼                           ▼                           ▼
+                                ┌─────────────┐             ┌─────────────┐             ┌─────────────┐
+                                │  PostgreSQL │             │   Ollama    │             │   Ollama    │
+                                │     5432    │             │   11434     │             │   models    │
+                                └──────┬──────┘             └─────────────┘             └─────────────┘
+                                       ▲
+                                       │
+                                ┌─────────────┐
+                                │   Adminer   │  (开发期 DB UI)
+                                │     8080    │
+                                └─────────────┘
+```
+
+### 服务一览
+
+| 服务        | 技术栈               | 主机端口   | 容器内端口 | 用途                              |
+| ----------- | -------------------- | ---------- | ---------- | --------------------------------- |
+| `frontend`  | Vue 3 + Vite + pnpm  | **5173**   | 5173       | 被试 / 研究者 Web 界面             |
+| `backend`   | Node.js 22 + pnpm    | **4000**   | 4000       | REST API：用户、实验、问卷业务逻辑 |
+| `backend`   | Node inspector       | **9229**   | 9229       | VSCode / Chrome 调试后端           |
+| `hermes`    | Node.js 22 + pnpm    | **7777**   | 7777       | AI Agent runtime（工具 / 记忆）    |
+| `postgres`  | PostgreSQL 16        | **5432**   | 5432       | 主数据存储                        |
+| `ollama`    | Ollama (latest)      | **11434**  | 11434      | 本地 LLM 推理                     |
+| `adminer`   | Adminer              | **8080**   | 8080       | 数据库管理 UI（开发期）            |
+
+> 所有服务跑在同一个 `psych-net` bridge 网络。**容器之间用服务名互访**（如 `postgres:5432`、`hermes:7777`），宿主机用 `localhost:<port>` 访问。
+
+---
+
+## 目录结构
+
+```
+experiment-app/
+├── compose.yaml            # Docker Compose 主配置
+├── .env                    # 环境变量（DB 凭据等）
+├── README.md               # ← 你正在看的文件
+├── AGENTS.md               # AI Agent / 协作者规范（待补充）
+├── frontend/               # Vue 3 前端代码（待填充）
+├── backend/                # Node.js 后端代码（待填充）
+└── .hermes/                # AI Agent 核心运行环境
+                            #   - prompt 模板
+                            #   - 工具注册
+                            #   - 对话记忆
+                            #   - 推理循环
+```
+
+---
+
+## 快速开始
+
+### 1. 准备环境
+
+- Docker Desktop 或 Docker Engine + Compose v2
+- 主机内存 **8 GB+**（Ollama 跑本地模型需要）
+- 可选：NVIDIA GPU（Ollama 启用 GPU 推理；需在 `compose.yaml` 中取消 `ollama.deploy.resources` 注释）
+
+### 2. 启动
+
+```bash
+# 启动所有服务
+docker compose up -d
+
+# 看日志
+docker compose logs -f
+
+# 单独看某个服务
+docker compose logs -f backend
+```
+
+首次启动会自动：
+
+- 拉取 `node:22-alpine` / `postgres:16-alpine` / `ollama` / `adminer` 镜像
+- corepack 启用 pnpm，给 frontend / backend / hermes 安装依赖
+- 启动 Postgres，按 `.env` 创建库与用户
+
+### 3. 拉取 LLM 模型
+
+Ollama 启动后是空的，需要手动拉取模型：
+
+```bash
+# 进入 Ollama 容器
+docker compose exec ollama ollama pull llama3.2
+# 备选：qwen2.5 / mistral / gemma2，按需
+
+# 查看已下载的模型
+docker compose exec ollama ollama list
+```
+
+### 4. 访问各服务
+
+| 地址                            | 看到什么                       |
+| ------------------------------- | ------------------------------ |
+| http://localhost:5173           | Vue 前端                       |
+| http://localhost:4000           | 后端 API（健康检查等）          |
+| http://localhost:7777           | Hermes Agent runtime           |
+| http://localhost:8080           | Adminer（DB UI，账号见 `.env`）|
+| http://localhost:11434          | Ollama API                     |
+| `postgresql://localhost:5432`   | PostgreSQL 直连                |
+
+### 5. 调试后端
+
+在 `backend/.vscode/launch.json` 加入：
+
+```json
+{
+  "type": "node",
+  "request": "attach",
+  "name": "Attach to Backend",
+  "address": "localhost",
+  "port": 9229
+}
+```
+
+按 F5 启动调试，VSCode 即可连入容器内的 Node 进程。
+
+---
+
+## 核心模块
+
+### Hermes — AI Agent 核心
+
+`.hermes/` 是 AI Agent 的核心运行环境，独立容器运行。它通常承载：
+
+- **Prompt 模板库**：实验说明、问卷引导语、被试安抚语、追问策略
+- **工具注册**：调 LLM、读写 DB、生成图表、保存结果
+- **对话记忆**：被试 session 内的上下文
+- **推理循环**：接收请求 → 调 LLM → 选工具 → 回写结果
+
+后端通过 `HERMES_URL=http://hermes:7777` 调用 Hermes。**业务后端不直接拼 prompt**，所有 LLM 相关的事都丢给 Hermes，职责清晰。
+
+### Database
+
+开发期直连 `localhost:5432`，凭据在 `.env`。生产环境应改为内网地址 + 强密码 + 启用 TLS。
+
+### 前后端联调
+
+前端通过 `VITE_API_BASE_URL` 访问后端。如遇 CORS 报错，让后端在 dev 模式下放行 `http://localhost:5173` 即可。
+
+---
+
+## 常用命令
+
+```bash
+# 启动 / 停止
+docker compose up -d
+docker compose down
+
+# 重建某个服务（依赖变了 / 代码 init）
+docker compose build --no-cache backend
+
+# 进入容器
+docker compose exec backend sh
+docker compose exec postgres psql -U $POSTGRES_USER -d $POSTGRES_DB
+docker compose exec ollama ollama list
+
+# 清理所有数据（慎重，会丢库）
+docker compose down -v
+```
+
+---
+
+## 后续路线
+
+- [ ] 初始化 `frontend/` —— Vue 3 + Vite + TypeScript + Pinia + Vue Router
+- [ ] 初始化 `backend/` —— Node.js + TypeScript + Fastify/Express + Prisma/Drizzle
+- [ ] 初始化 `.hermes/` —— Agent runtime + prompt 模板 + 工具注册
+- [ ] 设计数据库 schema（被试 / 实验 / 问卷 / 作答 / AI 对话日志）
+- [ ] 打通"前端 ↔ 后端 ↔ Hermes ↔ Ollama"端到端最小闭环
+- [ ] 补 `AGENTS.md`：项目协作规范、目录约定、提交规范
+
+---
+
+## License
+
+研究用，未指定。
