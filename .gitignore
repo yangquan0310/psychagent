@@ -43,10 +43,8 @@ coverage/
 *.lcov
 
 # ---- Hermes Agent runtime ----
-# 跟踪配置/模板/工具注册，但忽略运行时数据与依赖
-.hermes/data/
-.hermes/sessions/
-.hermes/logs/
+# memory/ 与 cache/ 是核心资产，**在 ./.hermes/ 下，进 git**
+# 被试 session 数据走 postgres，不进 ./.hermes/
 .hermes/node_modules/
 
 # ---- Misc ----

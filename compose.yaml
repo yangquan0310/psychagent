@@ -16,7 +16,7 @@
 #   ├── .env
 #   ├── frontend/               ← Vue 3 + Vite（待填充）
 #   ├── backend/                ← Node.js API（待填充）
-#   └── .hermes/                ← AI Agent 核心环境
+#   └── .hermes/                ← AI Agent 核心环境（code + memory + cache 都在这里）
 # =============================================================
 
 x-logging: &default-logging
@@ -110,6 +110,8 @@ services:
   #    🟡 7777
   #    独立容器，承载 prompt 模板、工具注册、对话记忆、推理循环。
   #    业务后端通过 HTTP/RPC 调用，前端如需直接对话可经后端代理。
+  #    ⚠️  memory/ 与 cache/ 是核心资产，挂在 bind mount（./.hermes）下，进 git。
+  #        被试 session 数据走 postgres，**不要** 写进 ./.hermes/。
   # ===========================================================
   hermes:
     image: node:22-alpine
@@ -119,9 +121,11 @@ services:
       - "7777:7777"                # 🟡 Agent runtime HTTP/RPC
     working_dir: /hermes
     volumes:
+      # code + memory + cache 全部走 bind mount，跟代码同进退
       - ./.hermes:/hermes
+      # 依赖隔离在命名卷（避免主机平台兼容问题）
       - hermes-node-modules:/hermes/node_modules
-      - hermes-data:/hermes/data
+      # pnpm 缓存跨服务共享
       - pnpm-store:/root/.local/share/pnpm/store
     environment:
       - NODE_ENV=development
@@ -232,5 +236,4 @@ volumes:
   frontend-node-modules:
   backend-node-modules:
   hermes-node-modules:
-  hermes-data:
   pnpm-store:

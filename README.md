@@ -66,12 +66,61 @@ experiment-app/
 ├── AGENTS.md               # AI Agent / 协作者规范（待补充）
 ├── frontend/               # Vue 3 前端代码（待填充）
 ├── backend/                # Node.js 后端代码（待填充）
-└── .hermes/                # AI Agent 核心运行环境
-                            #   - prompt 模板
-                            #   - 工具注册
-                            #   - 对话记忆
-                            #   - 推理循环
+└── .hermes/                # AI Agent 核心环境（声明 + 能力 + 资产都在这里）
+                            #   - SOUL.md          Agent 人格 / 价值观（散文）
+                            #   - identity.json    Agent 身份 / 能力清单（结构化）
+                            #   - personality.json Agent 表达风格参数
+                            #   - skills/          可调用的高阶能力
+                            #   - hooks/           生命周期事件回调
+                            #   - tools/           原子工具注册
+                            #   - plugins/         外部插件（动态加载，需注册）
+                            #   - prompts/         Prompt 模板库
+                            #   - wiki/            知识库 / 参考文档
+                            #   - memory/          长期记忆
+                            #   - cache/           Embedding / 推导缓存
+                            #   - src/             Agent runtime 源码
 ```
+
+> **数据分层原则**：`/.hermes/` 下面是 Agent "自己的知识/经验"，**被试数据不能混进来**。
+> 被试的 session、原始作答、AI 调用日志一律走 postgres（不进 git），详见 `AGENTS.md`。
+
+---
+
+## 开发流程
+
+项目采用 **alpha / beta / main 三级分支 + feature 工作分支** 的版本控制策略。
+
+```
+        feature/*  fix/*  docs/*  hotfix/*
+              │      │      │       │
+              ▼      ▼      ▼       │
+            alpha ◀────────────hotfix/*
+              │
+              ▼  alpha 内部测试稳定后晋升
+            beta
+              │
+              ▼  beta 协作者验证后晋升
+            main
+```
+
+| 分支    | 用途                  | 谁能直推 |
+| ------- | --------------------- | -------- |
+| `main`  | 稳定版                | ❌       |
+| `beta`  | 公开测试版            | ❌       |
+| `alpha` | 内部开发版            | ❌       |
+| `feature/*` | 新功能开发       | ✅ 本人   |
+| `fix/*` | bug 修复              | ✅ 本人   |
+| `docs/*`| 文档 / 配置           | ✅ 任何人 |
+
+**新功能最小流程：**
+
+1. `git switch -c feature/<short-kebab> alpha`
+2. 开发 + 小步提交
+3. `pnpm typecheck && pnpm lint && pnpm test` 三关全绿
+4. PR：`feature/*` → `alpha`，至少 1 名协作者 review
+5. Squash merge
+
+详细策略（含 hotfix、tag、版本号规范、禁止行为）见 [`AGENTS.md`](./AGENTS.md#版本控制与分支策略)。
 
 ---
 
@@ -148,12 +197,27 @@ docker compose exec ollama ollama list
 
 ### Hermes — AI Agent 核心
 
-`.hermes/` 是 AI Agent 的核心运行环境，独立容器运行。它通常承载：
+`.hermes/` 是 AI Agent 的核心运行环境，独立容器运行。它由**声明层** + **能力层** + **资产层**组成：
 
-- **Prompt 模板库**：实验说明、问卷引导语、被试安抚语、追问策略
-- **工具注册**：调 LLM、读写 DB、生成图表、保存结果
-- **对话记忆**：被试 session 内的上下文
-- **推理循环**：接收请求 → 调 LLM → 选工具 → 回写结果
+**声明层**（Agent 是谁）：
+
+- **SOUL.md** — Agent 的"人格定义"（身份、价值观、行为边界），散文式，定义"为何这样做"
+- **identity.json** — Agent 的"身份证"：版本、能力清单、边界、接口、依赖、合规要求，结构化、机器可读
+- **personality.json** — Agent 的"表达参数"：语气、正式度、共情水平、措辞风格，运行时注入 prompt
+
+**能力层**（Agent 能做什么、怎么做）：
+
+- **skills/** — 可调用的高阶能力。一个 skill 组合多个 tools，如"做一份文献综述" = 搜索 + 读 PDF + 总结
+- **hooks/** — 生命周期事件回调（消息接收前/后、工具调用前/后、session 开始/结束）
+- **tools/** — 原子工具注册（DB 读写、LLM 调用、图表生成）
+- **plugins/** — 外部插件（动态加载、需在 `plugins/registry.json` 注册后才会被启用）
+- **prompts/** — 模板库（实验说明、问卷引导、追问策略）
+
+**资产层**（Agent 自己"长出来"或被显式录入的，进 git、版本化、可复现）：
+
+- **wiki/** — 知识库 / 参考文档（RAG 源、研究者维护的事实性资料）
+- **memory/** — 长期记忆 / Agent 自身沉淀
+- **cache/** — embedding / 推导中间结果
 
 后端通过 `HERMES_URL=http://hermes:7777` 调用 Hermes。**业务后端不直接拼 prompt**，所有 LLM 相关的事都丢给 Hermes，职责清晰。
 
@@ -192,10 +256,10 @@ docker compose down -v
 
 - [ ] 初始化 `frontend/` —— Vue 3 + Vite + TypeScript + Pinia + Vue Router
 - [ ] 初始化 `backend/` —— Node.js + TypeScript + Fastify/Express + Prisma/Drizzle
-- [ ] 初始化 `.hermes/` —— Agent runtime + prompt 模板 + 工具注册
+- [ ] 初始化 `.hermes/` —— Agent runtime + SOUL + skills + hooks + prompts + tools
 - [ ] 设计数据库 schema（被试 / 实验 / 问卷 / 作答 / AI 对话日志）
 - [ ] 打通"前端 ↔ 后端 ↔ Hermes ↔ Ollama"端到端最小闭环
-- [ ] 补 `AGENTS.md`：项目协作规范、目录约定、提交规范
+- [ ] 补 `docs/BACKUP.md`：被试数据备份/恢复/归档策略
 
 ---
 

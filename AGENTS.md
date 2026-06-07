@@ -1,0 +1,228 @@
+# AGENTS.md
+
+> 本项目所有 AI Agent 与人类协作者必须阅读并遵守的规则文档。
+>
+> **优先级：禁止红线 > 工作原则 > 个人习惯。**
+> 规则有冲突时，先停下来跟用户确认，不要自作主张。
+
+---
+
+## 关于本项目
+
+心理学实验 / 问卷 AI Agent 平台。前端 Vue 3 + 后端 Node.js + Hermes Agent runtime + PostgreSQL + Ollama 本地 LLM。
+项目涉及**被试数据**与**研究伦理**，所有对数据流、采集方式、AI 行为的改动都需要谨慎。
+
+---
+
+## 禁止红线
+
+**以下行为一律禁止。违反任何一条都是事故级问题，不是"风格偏好"。**
+
+### 1. 隐私与数据安全
+
+- 不提交 `.env` 或任何含数据库密码、API key、token 的文件
+- 不在日志、错误信息、commit message、注释中明文写入被试 PII（姓名、邮箱、手机号、IP、原始作答内容、可识别身份的回答）
+- 不把被试数据存储到浏览器 `localStorage` / `sessionStorage` / `IndexedDB` / `Cookie`（临时 UI 状态除外）
+- 不向第三方服务发送被试数据（Ollama 跑本地模型，可信；任何外部 API 调用前必须先跟用户确认）
+- **不把被试 session 数据、原始作答、AI 调用日志写到 `/.hermes/` 下任何位置**（`memory/` `cache/` `logs/` 等）—— 这些数据走 postgres，单独备份
+
+### 2. 研究伦理
+
+- 不在没有知情同意流程的情况下采集被试作答数据
+- 不修改被试已提交并落库的数据（无痕修改 = 学术不端）
+- 不实现任何绕过"撤回作答"、"删除我的数据"功能的设计
+- 不在 AI 反馈 / 追问中泄露其他被试的数据（包括显式内容与可推断的模式）
+- 不在未跟用户确认的情况下扩展数据采集范围（增加字段、改变采集时机等都算）
+
+### 3. 架构与集成
+
+- **不绕过 Hermes** 让后端直接调 Ollama —— 所有 LLM 调用必须经 `http://hermes:7777`
+- 容器之间互访**必须**用服务名（`postgres` / `hermes` / `ollama` / `backend` / `frontend`），**禁止**用 `localhost` 或 `127.0.0.1`
+- 不手动修改命名卷里的内容（`postgres-data` / `ollama-data` / `hermes-data`）—— 那是持久化数据，手动改 = 数据损坏
+- 不在没有备份的情况下执行 `docker compose down -v`（`down -v` 会**永久删除所有卷数据**）
+
+### 4. 代码与依赖
+
+- 不在宿主机上跑 `pnpm install` / `npm install` / `pnpm dev` —— 一律在容器内（`docker compose exec <service> sh`）
+- 不引入未审核的 npm 包；新增依赖需要在 PR/commit 中说明用途、来源、license
+- 不为了"通过 CI"而关闭 lint / typecheck / test / pre-commit hook
+- 不使用 `--no-verify` 绕过 git hooks，不使用 `--force` push 到共享分支
+- 不删除或改写已推送的 git 历史（禁止 force push，禁止对已推送分支 rebase）
+- 不硬编码凭据、URL、端口到源码中 —— 全部走 `.env` + 环境变量
+
+### 5. 仓库与协作
+
+- `main` 分支必须随时可运行 —— 任何时刻 `docker compose up` 都能拉起完整环境
+- 不直推 `main` / `alpha` / `beta`（必须走 `feature/*` / `fix/*` / `docs/*` / `hotfix/*` 分支 + PR）
+- 不把 `feature/*` 直接合到 `main` 或 `beta`（必须经过 alpha 流程）
+- 合并前**三关必须全绿**：`pnpm typecheck` + `pnpm lint` + `pnpm test`（项目有测试代码后）
+- 改了 `compose.yaml` / `.env` / 端口 / 启动命令，必须同步更新 `README.md`
+- 改了目录结构或服务职责，必须同步更新 `AGENTS.md` 和 `README.md`
+- 改了分支模型、PR 流程、tag 规范，必须更新 `AGENTS.md` 并在 PR 描述里说清楚
+
+---
+
+## 工作原则
+
+> **工作语言：中文**
+>
+> 项目内所有人类可读文本（代码注释、commit message、文档、issue/PR 描述、prompt 模板、用户面文案、日志文案、错误提示）一律使用中文（简体）。
+>
+> 保留英文不译：技术专有名词、库名 / 包名、API endpoint、文件路径、命令行、配置 key、SQL 关键字、HTTP 状态码、错误码、JSON 字段、TypeScript 类型名。
+
+### 工程实践
+
+- **容器优先**：所有开发、运行、调试在 Docker 容器内完成
+- **TypeScript 全栈**：`frontend` / `backend` / `hermes` 一律 TypeScript
+- **包管理**：统一 pnpm，由 corepack 启用，不混用 npm / yarn
+- **代码进库前过三关**：`pnpm typecheck` + `pnpm lint` + `pnpm test` 全部通过
+- **小步提交**：单次 commit 聚焦一个改动，message 写"为什么"而不是"做了什么"
+- **引用代码用 `path:line` 格式**，方便跳转
+- **不假设库可用**：写新代码前先看 `package.json` 是否已经有
+
+### Agent 行为
+
+- **读先于写**：动手前先看相关代码与已有约定，不要凭空创造目录结构和命名
+- **任务非平凡时先规划**：超过 3 步 / 跨多个文件 / 涉及多个服务的任务，先写计划再动手
+- **不确定就问**：宁可在 chat 里确认 1 句，不要把错误的实现写下去
+- **完成即报告**：交付后明确说明改了什么、影响哪些服务、要不要重启容器
+- **不要重复造轮子**：先看 `frontend/`、`backend/`、`.hermes/` 里有没有现成可复用的工具
+- **不要静默扩大范围**：发现与任务相关的明显坏味道（如过期文档、错默认值）可以顺手修，但要主动告知
+
+### 数据与研究
+
+- **可复现优先**：涉及数据 schema、prompt 模板、模型选择的改动要写进 commit message 或 `docs/CHANGELOG.md`
+- **AI 行为可追溯**：所有 Hermes 调用记录到 DB（时间、输入摘要、输出摘要、模型版本、被试 ID）
+- **被试数据匿名化**：DB 里只存被试 ID（`subject_id`，UUID 或 hash），不存姓名 / 邮箱 / 联系方式
+- **环境变量是契约**：`.env` 变量变更需要同步在 `compose.yaml` 和 `README.md` 反映
+- **不调未经用户确认的外部 API**：所有外部网络出口都要先得到许可
+
+#### 数据分层（重要）
+
+项目内有三类东西，存储位置、是否进 git、备份策略都不同，**不能混**：
+
+| 类别         | 例子                              | 存储位置                                  | 进 git？ | 备份策略                  |
+| ------------ | --------------------------------- | ----------------------------------------- | -------- | ------------------------- |
+| **代码**     | prompt 模板、工具定义、源码       | `/.hermes/prompts/` `/.hermes/tools/` `/.hermes/src/` | ✅       | git                       |
+| **核心资产** | 知识库、记忆、能力、人格、事件回调、缓存、参考文档、身份与人格参数 | `/.hermes/` 下（`memory/` `cache/` `wiki/` `skills/` `plugins/` `SOUL.md` `identity.json` `personality.json` `hooks/` 等） | ✅ | git |
+| **被试数据** | session 历史、原始作答、AI 调用日志 | postgres（建议单独 schema：`subject_data`） | ❌       | 单独加密备份（见 `docs/BACKUP.md`） |
+
+> **判定标准（一句话）**：
+> - "**Agent 自己变聪明的过程**" → 写 `/.hermes/`，进 git
+> - "**被试留下的痕迹**" → 写 postgres，**绝不**进 `/.hermes/`
+>
+> 两者一旦混淆，被试数据进了 git 就再也洗不掉 —— 这是研究伦理事故，不是技术 bug。
+
+### 文档与协作
+
+- **AGENTS.md 是规则源**：项目级所有 Agent 都要遵守这份文档
+- **AGENTS.md / README 跟着代码走**：架构、命令、目录变了，第一时间更新
+- **不在 AGENTS.md 里写临时决策**：临时决策走 commit message / PR 描述，沉淀下来的才进文档
+
+### 版本控制与分支策略
+
+**分支模型（tiered flow）：**
+
+```
+        feature/xxx   fix/xxx   docs/xxx
+              │           │          │
+              ▼           ▼          ▼
+            alpha  ◀──── hotfix/* ───┘
+              │
+              ▼  alpha 内部测试稳定后晋升
+            beta
+              │  （critical fix 仍可 cherry-pick 进来）
+              ▼  beta 协作者验证通过后晋升
+            main
+```
+
+**各分支职责：**
+
+| 分支         | 职责                                         | 谁可以合并进来                | 保护规则                          |
+| ------------ | -------------------------------------------- | ----------------------------- | --------------------------------- |
+| `main`       | 稳定版，任何时刻 `docker compose up` 都能拉起 | 仅 `beta` 晋升 + hotfix        | ❌ 不接受直推 / 不接受 feature 直合 |
+| `beta`       | 公开测试版，功能冻结，待协作者验证            | `alpha` 晋升 + critical fix   | ❌ 不接受直推                       |
+| `alpha`      | 内部开发版，每天都在变                       | `feature/*` / `fix/*` / `docs/*` PR | 鼓励频繁合入                  |
+| `feature/*`  | 新功能开发                                   | 开发者本人                    | 命名 `feature/<short-kebab>`       |
+| `fix/*`      | bug 修复                                     | 开发者本人                    | 命名 `fix/<short-kebab>`           |
+| `docs/*`     | 文档 / 配置 / 注释变更                       | 任何人                        | 命名 `docs/<short-kebab>`          |
+| `hotfix/*`   | 紧急修复（可绕过 alpha）                     | 至少 1 名协作者 review         | 命名 `hotfix/<short-kebab>`        |
+
+**新功能的标准流程：**
+
+1. 从 `alpha` 拉新分支：`git switch -c feature/<short-kebab> alpha`
+2. 在 feature 分支上开发（小步提交）
+3. **本地三关全绿**：
+   ```bash
+   pnpm typecheck && pnpm lint && pnpm test
+   ```
+   （项目还没有测试代码前，至少 `typecheck` + `lint` 必须过；测试基础设施搭好后强制 `test`）
+4. 提交 PR：`feature/*` → `alpha`（描述里写：变更说明、影响范围、测试结果、CHANGELOG 是否需要更新）
+5. 至少 1 名协作者 review 通过
+6. **Squash merge**，删除 feature 分支
+
+**版本晋升（tier promotion）：**
+
+- `alpha` → `beta`：研究者发起。需 alpha 上的 feature 列表经过初步验证；`docs/CHANGELOG.md` 更新"未发布 → beta 版"
+- `beta` → `main`：研究者发起。需 beta 经协作者测试通过；CHANGELOG 锁定该版本号；给 main 的新 commit 打 tag `v<semver>`
+- 紧急修复：从 `main` 拉 `hotfix/*`，修完 PR 到 main（需 review），cherry-pick 回 `alpha` 和 `beta`
+
+**版本号（SemVer）：**
+
+- **主版本号**：不兼容的架构变更（如前后端 API 协议大改、数据库 schema 不兼容迁移）
+- **次版本号**：完成一次 `alpha → beta → main` 完整流程
+- **修订号**：直接合到 main 的 hotfix
+- 例：`v0.3.2` = 第 3 个功能迭代的第 2 个 hotfix
+
+**Tag 规范：** `main` 上每次晋升打 tag，命名 `v<semver>`。Tag 不可删除、不可强制覆盖。
+
+**禁止：**
+- 不直推 `main` / `alpha` / `beta`（必须走 PR）
+- 不把 `feature/*` 直接合到 `main` 或 `beta`（必须经过 alpha）
+- 不在 CI 红的时候合并（本地三关 + CI 都得绿）
+- 不在 `feature/*` 上累积超过 5 个 commit 或 3 天未推进的变更（拆分或重开）
+
+---
+
+## 目录约定
+
+| 目录 / 文件       | 内容                                  | 谁负责改动       |
+| ----------------- | ------------------------------------- | ---------------- |
+| `compose.yaml`    | Docker Compose 服务编排               | 所有人（PR 必填）|
+| `.env`            | 环境变量（DB 凭据等）                 | 所有人（不进库） |
+| `README.md`       | 项目介绍、架构、命令、端口            | 所有人           |
+| `AGENTS.md`       | 本文件 —— 规则文档                    | 所有人           |
+| `frontend/`        | Vue 3 前端代码                                    | 前端 / 全栈      |
+| `backend/`         | Node.js 后端 API                                  | 后端 / 全栈      |
+| `.hermes/`         | AI Agent 核心环境（**code + 能力 + 资产 都在内**）| AI 工程师        |
+| `.hermes/SOUL.md`  | Agent 人格 / 价值观（散文式，定义"我为何这样做"）  | AI 工程师        |
+| `.hermes/identity.json`  | Agent 身份 / 能力清单 / 边界 / 接口（机器可读） | AI 工程师        |
+| `.hermes/personality.json` | Agent 表达风格参数（语气、共情、正式度等）   | AI 工程师        |
+| `.hermes/skills/`  | 可调用的高阶能力（组合多个 tools）                | AI 工程师        |
+| `.hermes/hooks/`   | 生命周期事件回调（消息 / 工具 / session）         | AI 工程师        |
+| `.hermes/tools/`   | 原子工具注册                                      | AI 工程师        |
+| `.hermes/plugins/` | 外部插件（动态加载，需注册）                      | AI 工程师        |
+| `.hermes/prompts/` | Prompt 模板库                                     | AI 工程师        |
+| `.hermes/wiki/`    | 知识库 / 参考文档（RAG 源、事实性资料）           | 研究者 / AI 工程师 |
+| `.hermes/memory/`  | 长期记忆 / 学习成果                               | AI 工程师        |
+| `.hermes/cache/`   | Embedding / 推导中间结果                          | AI 工程师        |
+| `.hermes/src/`     | Agent runtime 源码                                | AI 工程师        |
+| `db/`              | SQL 初始化脚本、迁移                              | 后端             |
+| `docs/`            | 设计文档、CHANGELOG、协议、备份策略               | 研究者 / 全员    |
+| postgres 容器      | 被试 session、原始作答、AI 调用日志（**不进 git**）| 后端             |
+
+---
+
+## 反馈与修订
+
+- 这份文档不是一成不变的。觉得某条规则不合理 / 过时 / 有漏洞，**直接提出来一起讨论**，确认后再修改本文件并 commit
+- 改 AGENTS.md 本身就是允许的；但修改前要在 commit message 或 chat 里说明"改了什么、为什么改"
+- 修改后需要同步通知所有正在协作的 Agent / 协作者
+
+---
+
+## 参考
+
+- 启动命令、端口表、调试方法 → `README.md`
+- 容器编排细节 → `compose.yaml`
+- 隐私与伦理合规细节（机构 IRB 要求）→ `docs/ETHICS.md`（待补）
