@@ -252,6 +252,37 @@ docker compose down -v
 
 ---
 
+## 生产部署
+
+每个服务都有独立 Dockerfile（多阶段构建）。**dev 走 `compose.yaml`，prod 走 `compose.prod.yaml`。**
+
+| 服务     | Dockerfile            | 角色                                |
+| -------- | --------------------- | ----------------------------------- |
+| frontend | `frontend/Dockerfile` | Vite build → nginx 静态服务          |
+| backend  | `backend/Dockerfile`  | pnpm build → node:alpine 跑 dist    |
+| hermes   | `.hermes/Dockerfile`  | pnpm build + bake-in 核心资产        |
+
+**关键差异：**
+
+| 维度     | dev                  | prod                        |
+| -------- | -------------------- | --------------------------- |
+| 源码     | bind mount           | bake-in 镜像                |
+| 进程用户 | root                 | non-root (`1001:1001`)      |
+| 调试端口 | 全开                 | 全关                        |
+| 端口暴露 | 全开                 | 仅 frontend 8080            |
+| adminer  | 有                   | 无                          |
+
+**快速启动：**
+
+```bash
+TAG=v0.1.0 docker compose -f compose.prod.yaml up -d
+curl http://localhost:8080/health
+```
+
+详细部署流程（含升级 / 回滚 / 数据持久化 / 监控）见 [`docs/DEPLOYMENT.md`](./docs/DEPLOYMENT.md)。
+
+---
+
 ## 后续路线
 
 - [ ] 初始化 `frontend/` —— Vue 3 + Vite + TypeScript + Pinia + Vue Router

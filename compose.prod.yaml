@@ -1,0 +1,169 @@
+# =============================================================
+# 生产环境 compose —— 应用 docker 化版本
+# =============================================================
+# 用法：
+#   TAG=v0.1.0 docker compose -f compose.prod.yaml up -d
+#
+# 与 dev (compose.yaml) 的关键差异：
+#   ✗ 不挂 bind mount，源码/资产全在镜像里
+#   ✗ 不用 dev 镜像，用 build 出来的 tag（通过 $TAG 注入）
+#   ✗ 不暴露 Node inspector
+#   ✗ adminer 移除（生产不要）
+#   ✗ 数据库 / LLM 端口不暴露到主机
+#   ✓ 用非 root 用户跑
+#   ✓ restart: always（生产标准）
+#   ✓ 仅 frontend 对外暴露端口
+# =============================================================
+
+services:
+
+  # ===========================================================
+  # 前端 — Vue 3（构建产物由 nginx 服务）
+  # ===========================================================
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    image: experiment-app/frontend:${TAG:-latest}
+    container_name: psych-frontend-prod
+    restart: always
+    user: "1001:1001"
+    ports:
+      - "8080:80"                  # 仅 frontend 对外
+    environment:
+      - NODE_ENV=production
+    depends_on:
+      - backend
+    logging: *default-logging
+    networks:
+      - psych-net
+
+  # ===========================================================
+  # 后端 — Node.js API
+  # ===========================================================
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: experiment-app/backend:${TAG:-latest}
+    container_name: psych-backend-prod
+    restart: always
+    user: "1001:1001"
+    # 不暴露端口到主机（仅 frontend nginx 反代访问）
+    expose:
+      - "4000"
+    env_file: .env
+    environment:
+      - NODE_ENV=production
+      - PORT=4000
+      # 容器内通过服务名访问
+      - DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      - OLLAMA_BASE_URL=http://ollama:11434
+      - HERMES_URL=http://hermes:7777
+    depends_on:
+      postgres:
+        condition: service_healthy
+      hermes:
+        condition: service_started
+    logging: *default-logging
+    networks:
+      - psych-net
+
+  # ===========================================================
+  # Hermes — AI Agent runtime
+  # ===========================================================
+  hermes:
+    build:
+      context: ./.hermes
+      dockerfile: Dockerfile
+    image: experiment-app/hermes:${TAG:-latest}
+    container_name: psych-hermes-prod
+    restart: always
+    user: "1001:1001"
+    expose:
+      - "7777"
+    env_file: .env
+    environment:
+      - NODE_ENV=production
+      - HERMES_PORT=7777
+      - HERMES_HOST=0.0.0.0
+      - DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      - OLLAMA_BASE_URL=http://ollama:11434
+    # memory/ cache/ 走卷，便于跨重启/跨升级持久化
+    volumes:
+      - hermes-memory:/hermes/memory
+      - hermes-cache:/hermes/cache
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ollama:
+        condition: service_started
+    logging: *default-logging
+    networks:
+      - psych-net
+
+  # ===========================================================
+  # PostgreSQL — 生产配置
+  # ===========================================================
+  postgres:
+    image: postgres:16-alpine
+    container_name: psych-postgres-prod
+    restart: always
+    # 不暴露端口到主机（应用通过内部网络连）
+    expose:
+      - "5432"
+    environment:
+      - POSTGRES_DB=${POSTGRES_DB}
+      - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    logging: *default-logging
+    networks:
+      - psych-net
+
+  # ===========================================================
+  # Ollama — 本地 LLM
+  # ===========================================================
+  ollama:
+    image: ollama/ollama:latest
+    container_name: psych-ollama-prod
+    restart: always
+    expose:
+      - "11434"
+    volumes:
+      - ollama-data:/root/.ollama
+    environment:
+      - OLLAMA_KEEP_ALIVE=24h
+      - OLLAMA_HOST=0.0.0.0
+    # NVIDIA GPU 主机取消下方注释：
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+    logging: *default-logging
+    networks:
+      - psych-net
+
+  # 注意：adminer 不在生产 compose 里（开发工具，生产不需要）
+
+# =============================================================
+# 网络 & 卷
+# =============================================================
+networks:
+  psych-net:
+    driver: bridge
+
+volumes:
+  postgres-data:
+  ollama-data:
+  hermes-memory:
+  hermes-cache:

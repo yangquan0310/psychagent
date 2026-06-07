@@ -57,6 +57,8 @@
 - 不把 `feature/*` 直接合到 `main` 或 `beta`（必须经过 alpha 流程）
 - 合并前**三关必须全绿**：`pnpm typecheck` + `pnpm lint` + `pnpm test`（项目有测试代码后）
 - 改了 `compose.yaml` / `.env` / 端口 / 启动命令，必须同步更新 `README.md`
+- 改了 `compose.prod.yaml` / 任何 Dockerfile / nginx.conf / 部署相关文件，必须同步更新 `docs/DEPLOYMENT.md` 和 `AGENTS.md` 的"目录约定 + Docker 化资产"
+- 改了 Dockerfile 涉及 base 镜像、`USER`、HEALTHCHECK、暴露端口等安全/契约层面，属于破坏性变更，必须在 PR 描述里说清楚
 - 改了目录结构或服务职责，必须同步更新 `AGENTS.md` 和 `README.md`
 - 改了分支模型、PR 流程、tag 规范，必须更新 `AGENTS.md` 并在 PR 描述里说清楚
 
@@ -192,9 +194,9 @@
 | `.env`            | 环境变量（DB 凭据等）                 | 所有人（不进库） |
 | `README.md`       | 项目介绍、架构、命令、端口            | 所有人           |
 | `AGENTS.md`       | 本文件 —— 规则文档                    | 所有人           |
-| `frontend/`        | Vue 3 前端代码                                    | 前端 / 全栈      |
-| `backend/`         | Node.js 后端 API                                  | 后端 / 全栈      |
-| `.hermes/`         | AI Agent 核心环境（**code + 能力 + 资产 都在内**）| AI 工程师        |
+| `frontend/`        | Vue 3 前端代码（含 Dockerfile + nginx.conf）      | 前端 / 全栈      |
+| `backend/`         | Node.js 后端 API（含 Dockerfile）                  | 后端 / 全栈      |
+| `.hermes/`         | AI Agent 核心环境（**code + 能力 + 资产 都在内**，含 Dockerfile）| AI 工程师        |
 | `.hermes/SOUL.md`  | Agent 人格 / 价值观（散文式，定义"我为何这样做"）  | AI 工程师        |
 | `.hermes/identity.json`  | Agent 身份 / 能力清单 / 边界 / 接口（机器可读） | AI 工程师        |
 | `.hermes/personality.json` | Agent 表达风格参数（语气、共情、正式度等）   | AI 工程师        |
@@ -208,8 +210,38 @@
 | `.hermes/cache/`   | Embedding / 推导中间结果                          | AI 工程师        |
 | `.hermes/src/`     | Agent runtime 源码                                | AI 工程师        |
 | `db/`              | SQL 初始化脚本、迁移                              | 后端             |
-| `docs/`            | 设计文档、CHANGELOG、协议、备份策略               | 研究者 / 全员    |
+| `docs/`            | 设计文档、CHANGELOG、协议、备份策略、部署文档     | 研究者 / 全员    |
 | postgres 容器      | 被试 session、原始作答、AI 调用日志（**不进 git**）| 后端             |
+
+---
+
+## Docker 化资产
+
+每个服务都有生产级 Dockerfile。dev 走 `compose.yaml`，prod 走 `compose.prod.yaml`。
+
+| 文件                       | 用途                                       | 谁负责           |
+| -------------------------- | ------------------------------------------ | ---------------- |
+| `compose.yaml`             | 开发环境编排（bind mount + 调试端口）       | 所有人           |
+| `compose.prod.yaml`        | 生产环境编排（应用 docker 化、non-root）     | 全栈 / 运维      |
+| `frontend/Dockerfile`      | 前端多阶段构建（Vite → nginx）              | 前端 / 全栈      |
+| `frontend/nginx.conf`      | 前端 nginx 配置（SPA fallback + API 反代）  | 前端 / 全栈      |
+| `backend/Dockerfile`       | 后端多阶段构建（pnpm build → node:alpine）  | 后端 / 全栈      |
+| `.hermes/Dockerfile`       | Hermes 多阶段构建（核心资产 bake-in）       | AI 工程师        |
+| `*/.dockerignore`          | 各服务构建上下文排除                        | 跟 Dockerfile 同人 |
+| `docs/DEPLOYMENT.md`       | 部署流程 / 升级 / 回滚 / 数据持久化         | 所有人           |
+
+**dev vs prod 关键差异：**
+
+| 维度         | dev (`compose.yaml`)     | prod (`compose.prod.yaml`)    |
+| ------------ | ------------------------ | ----------------------------- |
+| 镜像         | 官方基础镜像             | 自己 Dockerfile build          |
+| 源码         | bind mount               | bake-in 镜像                   |
+| 进程用户     | root                     | non-root (`1001:1001`)        |
+| 调试端口     | 全开（9229 等）          | 全关                          |
+| 端口暴露     | 全开                     | 仅 frontend 8080              |
+| adminer      | 有                       | 无                            |
+| restart      | `unless-stopped`         | `always`                      |
+| `NODE_ENV`   | `development`            | `production`                  |
 
 ---
 

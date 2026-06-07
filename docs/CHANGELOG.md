@@ -3,6 +3,47 @@
 > 记录项目层级的重大变更：架构、prompt 模板、模型选择、数据 schema、伦理边界、Agent 人格。
 > 跟 git commit 不同 —— CHANGELOG 面向"读历史的人"而不是"看 diff 的人"。
 
+## [v0.0.2] - 2026-06-07
+
+应用 docker 化 —— dev 阶段结束、可以打包生产镜像。
+
+### 新增
+- **Dockerfile × 3**（多阶段构建）：
+  - `backend/Dockerfile`：deps → build → runtime（non-root、dumb-init、HEALTHCHECK）
+  - `frontend/Dockerfile`：Vite build → nginx:alpine 静态服务
+  - `.hermes/Dockerfile`：build → runtime + bake-in 核心资产（SOUL.md / identity.json / personality.json / prompts/ / skills/ / hooks/ / tools/ / plugins/ / wiki/）
+- **`.dockerignore` × 3**：各服务构建上下文排除
+- **`frontend/nginx.conf`**：SPA fallback + `/api/` 反代到 backend + gzip + 安全 headers
+- **`compose.prod.yaml`**：生产编排
+  - 独立 compose 文件，**不**与 dev 合并
+  - non-root 用户（`1001:1001`）
+  - 仅 `frontend` 暴露 8080，其他内部网络
+  - `restart: always`、`NODE_ENV=production`
+  - 移除 `adminer`、移除 dev 的 bind mount
+  - `hermes-memory` / `hermes-cache` 走命名卷，跨升级持久化
+- **`docs/DEPLOYMENT.md`**：架构图、构建命令、启动、版本管理、数据持久化、升级/回滚、dev vs prod 对比、部署 checklist、已知限制
+- **`docs/CONTRIBUTING.md`**：新协作者 5 分钟上手、改权限表、违规应对、commit 规范
+
+### 变更
+- `AGENTS.md`：目录表注明"含 Dockerfile"，新增"## Docker 化资产"小节，5. 仓库与协作新增 2 条红线
+- `README.md`：新增 "## 生产部署" 章节（dev vs prod 对比表 + 链接到 DEPLOYMENT.md）
+- v0.0.1 tag 移至当前 main HEAD（含本次提交）
+
+### 已知限制
+- 没有 CI 自动 build / push 镜像
+- 没有镜像 registry 配置
+- 没有 HTTPS 终止、密钥管理、自动扩容
+- 三个 Dockerfile 假设标准 Node.js 项目结构（package.json + pnpm-lock.yaml + `pnpm build`），业务代码尚未填充
+
+### 规划（v0.1.0 候选）
+- [ ] 初始化 `frontend/` / `backend/` / `.hermes/src/` 业务代码
+- [ ] 配 CI：lint + typecheck + test + 自动 build 镜像
+- [ ] 配 registry（GHCR / 阿里云 ACR）
+- [ ] 加 HTTPS 终止（Caddy / Traefik / 云 LB）
+- [ ] 补 `docs/BACKUP.md` / `docs/PROTOCOLS.md` / `docs/ETHICS.md`
+
+---
+
 ## [v0.0.1] - 2026-06-07
 
 首个可发布的脚手架版本。**基础设施可用，业务代码尚未开始。**

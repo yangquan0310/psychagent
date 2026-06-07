@@ -1,0 +1,22 @@
+node_modules
+dist
+build
+coverage
+.git
+.gitkeep
+.gitignore
+.dockerignore
+Dockerfile
+*.log
+.env
+.env.local
+.env.*.local
+.vscode
+.idea
+.DS_Store
+*.tmp
+*.bak
+# ⚠️ 不忽略以下核心资产（要 bake 进镜像）：
+#   SOUL.md  identity.json  personality.json
+#   prompts/  skills/  hooks/  tools/  plugins/  wiki/
+#   src/
