@@ -1,0 +1,104 @@
+/**
+ * PostgreSQL 连接池（单例）
+ *
+ *选型：node-postgres (pg) + pg Pool
+ * -不用 ORM（项目约定）
+ * - Pool 自带连接复用，模块单例
+ * - 出错不抛进程（pool内部 on('error')兜底）
+ *
+ * 连接字符串来源：
+ * -优先 DATABASE_URL
+ * -缺失时启动报错（不连 DB跑业务没意义）
+ */
+
+import pg from 'pg'
+
+const { Pool } = pg
+
+// ----------读取配置 ----------
+
+function readDatabaseUrl(): string {
+ const url = process.env.DATABASE_URL
+ if (!url || url.trim().length ===0) {
+ throw new Error(
+ '[db] DATABASE_URL is not set. Backend cannot start without a database.',
+ )
+ }
+ return url
+}
+
+// ---------- 单例 Pool ----------
+
+export const pool = new Pool({
+ connectionString: readDatabaseUrl(),
+ // 控制并发；backend 是 API 层，连接数不需要太高
+ max:10,
+ idleTimeoutMillis:30_000,
+ connectionTimeoutMillis:5_000,
+})
+
+// pool自身错误（如空闲连接断）只打日志，不让进程崩
+pool.on('error', (err) => {
+ console.error('[db] idle client error:', err.message)
+})
+
+// ---------- ping（健康检查 /启动自检） ----------
+
+export async function pingDatabase(): Promise<boolean> {
+ try {
+ const result = await pool.query<{ now: Date }>('SELECT NOW() AS now')
+ return result.rowCount ===1
+ } catch (err) {
+ const msg = err instanceof Error ? err.message : String(err)
+ console.error('[db] ping failed:', msg)
+ return false
+ }
+}
+
+// ---------- 数据库行类型（与 subject_data schema 对齐） ----------
+
+/** subject_data.experiments 行 */
+export interface ExperimentRow {
+ id: string
+ name: string
+ description: string | null
+ kind: 'open-ended' | 'likert' | 'multi-choice'
+ prompt_template: string
+ hermes_skill: string
+ is_active: boolean
+ created_at: Date
+ updated_at: Date
+}
+
+/** subject_data.subjects 行 */
+export interface SubjectRow {
+ id: string
+ anonymous_id: string
+ demographics: Record<string, unknown> | null
+ created_at: Date
+}
+
+/** subject_data.responses 行 */
+export interface ResponseRow {
+ id: string
+ experiment_id: string
+ subject_id: string
+ content: string
+ status: 'pending' | 'submitted' | 'ai-responded' | 'failed'
+ ai_reply: string | null
+ created_at: Date
+ updated_at: Date
+}
+
+/** subject_data.ai_calls 行 */
+export interface AiCallRow {
+ id: string
+ response_id: string
+ hermes_session_id: string | null
+ model: string | null
+ prompt_excerpt: string | null
+ output_excerpt: string | null
+ latency_ms: number | null
+ error: string | null
+ created_at: Date
+}
