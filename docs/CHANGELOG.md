@@ -3,6 +3,72 @@
 > 记录项目层级的重大变更：架构、prompt 模板、模型选择、数据 schema、伦理边界、Agent 人格。
 > 跟 git commit 不同 —— CHANGELOG 面向"读历史的人"而不是"看 diff 的人"。
 
+## [v0.1.0] - 2026-06-08
+
+**架构重设计 —— 基于 Nous Research Hermes Agent 二次开发**（取代 v0.0.1 起的"自造 hermes"路线）。
+
+### 背景
+
+v0.0.1 脚手架起，本项目里有个手写的 `.hermes/` 目录（SOUL.md / identity.json / personality.json / skills/ / hooks/ ...），定位是"自己造一个 AI Agent 运行时"。但实际上 **Nous Research 已经发布了同名的开源 AI Agent（[hermes-agent](https://github.com/NousResearch/hermes-agent)，28.4k+ Star，MIT 协议）**，镜像 `nousresearch/hermes-agent:latest` 一行命令就能跑，自带持久记忆、Skill 系统、MCP 集成、消息网关、Ollama 支持。
+
+继续"自造"是重复造轮子。本版本切换路线：**Hermes Agent 用上游官方镜像，本项目在上做心理学实验/问卷业务的二次开发**。
+
+### 破坏性变更
+- **删除自写的 `.hermes/` 全部内容**：
+  - `SOUL.md` `identity.json` `personality.json`（手写的人设声明层）
+  - `Dockerfile` `.dockerignore`（为自造 hermes 写的构建配置）
+  - `skills/` `hooks/` `tools/` `plugins/` `prompts/` `wiki/` `memory/` `cache/` `src/`（自造能力层 + 资产层空目录）
+  - `node_modules` `.pnpm-store`（v0.0.3 monorepo 残留）
+  - **保留 `.hermes/` 根目录 + 加 `.gitkeep`**，作为 Nous Research 镜像的 bind mount 持久化点
+- **删除自写的 hermes 进程**：v0.0.3 设计的 `psych-dev` 容器内 `hermes` dev 进程（`pnpm --filter hermes dev`）取消
+- **hermes 容器端口变更**：`7777` → **`8642`**（对齐 Nous Research Gateway 默认端口）
+
+### 变更
+- **`compose.yaml`**：
+  - `hermes` 服务改用 `image: nousresearch/hermes-agent:latest`，独立容器
+  - `command: ["gateway", "run"]` 启动 Gateway
+  - `volumes: ./.hermes:/opt/data` 持久化（容器内 `~/.hermes`）
+  - 端口 `8642:8642`（之前是 7777）
+  - 删掉 dev 容器里 `pnpm --filter hermes dev` 引用
+  - `HERMES_URL` / `VITE_HERMES_URL` 从 `7777` 改为 `8642`
+- **`compose.prod.yaml`**：
+  - hermes 服务不再 `build: ./.hermes`，改用 `image: nousresearch/hermes-agent:${TAG:-latest}`
+  - 端口 `8642:8642`，挂卷 `hermes-data:/opt/data`（替代 dev 的 bind mount）
+  - 删掉 `hermes-memory` / `hermes-cache` 两个命名卷，合并为 `hermes-data`
+  - 删 `user: "1001:1001"`（上游镜像默认用户，按官方推荐）
+- **`package.json`**：删 `dev:hermes` 脚本，`pnpm dev` 从三个 concurrently 改为两个
+- **`pnpm-workspace.yaml`**：删 `.hermes` 子包，保留 `frontend` + `backend`
+- **`docs/DEPLOYMENT.md`**：架构图、构建命令表、卷清单、升级/回滚段落全部同步
+- **`AGENTS.md`**：
+  - 项目定位"自造 hermes" → "基于 Hermes Agent 二次开发"
+  - 目录表删 `.hermes/SOUL.md` 等手写资产条目，改为"hermes 数据持久化挂载点"
+  - 容器互访红线：hermes 端口从 `7777` → `8642`，dev 例外说明（"两个 dev 进程"）同步
+  - Docker 化资产表删 `.hermes/Dockerfile` 行
+
+### 升级指引
+如果你是从 v0.0.3 升级：
+1. 拉取新代码
+2. `docker compose down`（旧 hermes 容器会停，但 `.hermes/` 目录里的手写内容已用 mavis-trash 清掉，可恢复）
+3. `docker compose pull hermes`（首次会拉 `nousresearch/hermes-agent:latest`，镜像较大）
+4. `docker compose up -d`
+5. 进 hermes 容器跑 `hermes setup`（首次配置 LLM provider / API key）
+
+### 已知限制
+- Hermes Agent 镜像在低速网络下首次拉取慢，可能需要配 docker 镜像加速器
+- 镜像大小 ~1-2 GB（包含 Python venv + 47 个内置工具）
+- 本项目还没定制任何 Hermes Agent 的 skills/prompts/hooks，业务层（被试交互 / 实验设计 / 数据采集 schema）还是空架子
+- `docs/BACKUP.md` 还没写 —— 被试数据备份 + hermes-data 卷备份策略待补
+
+### 规划（v0.1.1+ 候选）
+- [ ] 写 `docs/BACKUP.md`：postgres + hermes-data 双卷备份 / 恢复 / 归档
+- [ ] 给 hermes 加心理学实验相关的 skills（实验设计 / 问卷引导 / 数据分析）
+- [ ] 给 hermes 加项目级 `AGENTS.md` / `USER.md` 覆盖，定制人格
+- [ ] backend 端实现 Hermes Agent 客户端（OpenAI 兼容协议，指向 `http://hermes:8642`）
+- [ ] 端到端最小闭环：frontend → backend → hermes → ollama → 回写
+- [ ] 配 CI：typecheck / lint / test + 镜像 build/push
+
+---
+
 ## [v0.0.3] - 2026-06-08
 
 dev 容器合并 —— `frontend` / `backend` / `hermes` 三个 node 服务合成一个 `psych-dev` 容器跑。

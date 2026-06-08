@@ -1,0 +1,11 @@
+# 钉住 .hermes/ 目录，使其在 git 里始终存在
+#
+# 这个目录现在是 Nous Research Hermes Agent 的数据持久化挂载点：
+#   compose.yaml 里的 hermes 服务：./.hermes:/opt/data
+# 容器内的 ~/.hermes 内容（config.yaml / .env / sessions / memories / skills / state.db 等）
+# 会落在这个目录。git 仅跟踪这个占位文件，**不**跟踪容器运行时数据。
+#
+# 未来这里还可能放：
+#   - 本项目对 Hermes Agent 的 skills 扩展（心理学实验相关）
+#   - 对 Hermes Agent 的人设定制（覆盖 ~/.hermes/AGENTS.md / USER.md / MEMORY.md）
+#   - 项目级的 .env 模板（DB / LLM 凭据）

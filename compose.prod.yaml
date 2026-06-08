@@ -72,32 +72,25 @@ services:
       - psych-net
 
   # ===========================================================
-  # Hermes — AI Agent runtime
+  # Hermes — Nous Research 开源 AI Agent（官方镜像）
+  # ===========================================================
+  # 用 TAG 注入镜像版本，如 TAG=v1.0.0 → nousresearch/hermes-agent:v1.0.0
+  # 不构建自有镜像（上游维护；MIT 开源）
+  # 数据走 hermes-data 命名卷持久化（替代 dev 期的 bind mount）
   # ===========================================================
   hermes:
-    build:
-      context: ./.hermes
-      dockerfile: Dockerfile
-    image: experiment-app/hermes:${TAG:-latest}
+    image: nousresearch/hermes-agent:${TAG:-latest}
     container_name: psych-hermes-prod
     restart: always
-    user: "1001:1001"
-    expose:
-      - "7777"
-    env_file: .env
+    ports:
+      - "8642:8642"
     environment:
+      - TZ=Asia/Shanghai
       - NODE_ENV=production
-      - HERMES_PORT=7777
-      - HERMES_HOST=0.0.0.0
-      - DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
-      - OLLAMA_BASE_URL=http://ollama:11434
-    # memory/ cache/ 走卷，便于跨重启/跨升级持久化
+      - HERMES_PORT=8642
     volumes:
-      - hermes-memory:/hermes/memory
-      - hermes-cache:/hermes/cache
+      - hermes-data:/opt/data
     depends_on:
-      postgres:
-        condition: service_healthy
       ollama:
         condition: service_started
     logging: *default-logging
@@ -167,5 +160,4 @@ networks:
 volumes:
   postgres-data:
   ollama-data:
-  hermes-memory:
-  hermes-cache:
+  hermes-data:

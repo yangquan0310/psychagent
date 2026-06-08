@@ -9,7 +9,7 @@
 
 ## 关于本项目
 
-心理学实验 / 问卷 AI Agent 平台。前端 Vue 3 + 后端 Node.js + Hermes Agent runtime + PostgreSQL + Ollama 本地 LLM。
+心理学实验 / 问卷 AI Agent 平台。前端 Vue 3 + 后端 Node.js + **[Hermes Agent](https://github.com/NousResearch/hermes-agent)（Nous Research 开源镜像）** + PostgreSQL + Ollama 本地 LLM。
 项目涉及**被试数据**与**研究伦理**，所有对数据流、采集方式、AI 行为的改动都需要谨慎。
 
 ---
@@ -24,7 +24,8 @@
 - 不在日志、错误信息、commit message、注释中明文写入被试 PII（姓名、邮箱、手机号、IP、原始作答内容、可识别身份的回答）
 - 不把被试数据存储到浏览器 `localStorage` / `sessionStorage` / `IndexedDB` / `Cookie`（临时 UI 状态除外）
 - 不向第三方服务发送被试数据（Ollama 跑本地模型，可信；任何外部 API 调用前必须先跟用户确认）
-- **不把被试 session 数据、原始作答、AI 调用日志写到 `/.hermes/` 下任何位置**（`memory/` `cache/` `logs/` 等）—— 这些数据走 postgres，单独备份
+- **不把被试 session 数据、原始作答、AI 调用日志写到 `/.hermes/` 下任何位置**—— 这些数据走 postgres，单独备份
+  （`/.hermes/` 是 Hermes Agent 自己的运行时数据：config / sessions / memories / skills / state.db，**业务后端不能污染它**）
 
 ### 2. 研究伦理
 
@@ -36,10 +37,10 @@
 
 ### 3. 架构与集成
 
-- **不绕过 Hermes** 让后端直接调 Ollama —— 所有 LLM 调用必须经 `http://hermes:7777`
+- **不绕过 Hermes** 让后端直接调 Ollama —— 所有 LLM 调用必须经 Hermes Agent Gateway（`http://hermes:8642`）
 - 容器之间互访**必须**用服务名（`postgres` / `hermes` / `ollama` / `backend` / `frontend`），**禁止**用 `localhost` 或 `127.0.0.1`
-  - **例外（dev）**：v0.0.3 起 `frontend` / `backend` / `hermes` 合并到 `dev` 容器内单进程，容器内三个 dev 进程通过 `http://localhost:<port>` 互访是合规的，因为它们逻辑上就是同一进程的三个模块
-  - **prod 仍走服务名**：`compose.prod.yaml` 里三个服务是独立容器，必须 `http://backend:4000` / `http://hermes:7777`
+  - **例外（dev）**：v0.0.3 起 `frontend` / `backend` 合并到 `dev` 容器内单进程，容器内两个 dev 进程通过 `http://localhost:<port>` 互访是合规的（它们逻辑上就是同一进程的三个模块）
+  - **prod 仍走服务名**：`compose.prod.yaml` 里 frontend / backend 是独立容器，必须 `http://backend:4000`；hermes 在 prod 同样是独立容器，走 `http://hermes:8642`
 - 不手动修改命名卷里的内容（`postgres-data` / `ollama-data` / `hermes-data`）—— 那是持久化数据，手动改 = 数据损坏
 - 不在没有备份的情况下执行 `docker compose down -v`（`down -v` 会**永久删除所有卷数据**）
 
@@ -77,7 +78,7 @@
 ### 工程实践
 
 - **容器优先**：所有开发、运行、调试在 Docker 容器内完成
-- **TypeScript 全栈**：`frontend` / `backend` / `hermes` 一律 TypeScript
+- **TypeScript 全栈**：`frontend` / `backend` 一律 TypeScript（hermes 走 Nous Research 上游 Python，不在本项目 TypeScript 约束范围）
 - **包管理**：统一 pnpm，由 corepack 启用，不混用 npm / yarn
 - **代码进库前过三关**：`pnpm typecheck` + `pnpm lint` + `pnpm test` 全部通过
 - **小步提交**：单次 commit 聚焦一个改动，message 写"为什么"而不是"做了什么"
@@ -90,7 +91,7 @@
 - **任务非平凡时先规划**：超过 3 步 / 跨多个文件 / 涉及多个服务的任务，先写计划再动手
 - **不确定就问**：宁可在 chat 里确认 1 句，不要把错误的实现写下去
 - **完成即报告**：交付后明确说明改了什么、影响哪些服务、要不要重启容器
-- **不要重复造轮子**：先看 `frontend/`、`backend/`、`.hermes/` 里有没有现成可复用的工具
+- **不要重复造轮子**：先看 `frontend/`、`backend/` 里有没有现成可复用的工具；hermes 直接用 Nous Research 上游能力，不重写
 - **不要静默扩大范围**：发现与任务相关的明显坏味道（如过期文档、错默认值）可以顺手修，但要主动告知
 
 ### 数据与研究
@@ -107,15 +108,18 @@
 
 | 类别         | 例子                              | 存储位置                                  | 进 git？ | 备份策略                  |
 | ------------ | --------------------------------- | ----------------------------------------- | -------- | ------------------------- |
-| **代码**     | prompt 模板、工具定义、源码       | `/.hermes/prompts/` `/.hermes/tools/` `/.hermes/src/` | ✅       | git                       |
-| **核心资产** | 知识库、记忆、能力、人格、事件回调、缓存、参考文档、身份与人格参数 | `/.hermes/` 下（`memory/` `cache/` `wiki/` `skills/` `plugins/` `SOUL.md` `identity.json` `personality.json` `hooks/` 等） | ✅ | git |
+| **代码**     | 业务代码、配置、文档             | `frontend/` `backend/` `docs/` `compose*.yaml` `*.json` `*.md` | ✅       | git                       |
+| **Hermes Agent 运行时数据** | config / sessions / memories / skills / state.db / SOUL.md / 锁文件等 | `/.hermes/`（bind mount 到 `hermes` 容器 `/opt/data`） | ❌ | 单独加密备份（见 `docs/BACKUP.md`） |
 | **被试数据** | session 历史、原始作答、AI 调用日志 | postgres（建议单独 schema：`subject_data`） | ❌       | 单独加密备份（见 `docs/BACKUP.md`） |
 
 > **判定标准（一句话）**：
-> - "**Agent 自己变聪明的过程**" → 写 `/.hermes/`，进 git
-> - "**被试留下的痕迹**" → 写 postgres，**绝不**进 `/.hermes/`
+> - "**业务代码**" → 写 `frontend/` `backend/` `docs/`，进 git
+> - "**Hermes Agent 自己的状态**" → 写 `/.hermes/`，**不**进 git（容器运行时数据）
+> - "**被试留下的痕迹**" → 写 postgres，**绝不**进 `/.hermes/`（防止被试数据污染 hermes 容器数据）
 >
-> 两者一旦混淆，被试数据进了 git 就再也洗不掉 —— 这是研究伦理事故，不是技术 bug。
+> 后两条一旦混淆，被试数据进了 hermes 卷备份会跟 Agent 状态搅在一起，迁移 / 恢复时容易出问题 —— 这是研究伦理事故，不是技术 bug。
+
+> ⚠️ **v0.1.0 重大变更**：v0.0.1 ~ v0.0.3 期间本节描述"自造 hermes 资产进 git"，是当时**自造 agent**路线的写法。v0.1.0 切换到 **Nous Research 开源镜像**后，`.hermes/` 改为**容器运行时数据挂载点**，不再有"核心资产进 git"的逻辑。**项目级的人设 / skill 定制** 仍可以放 `.hermes/` 下，但需要明确加进 git（用 `!.hermes/AGENTS.md` 这种白名单规则）—— 当前项目**没有任何项目级定制**，`.gitignore` 全量忽略。
 
 ### 文档与协作
 
@@ -192,46 +196,34 @@
 
 | 目录 / 文件       | 内容                                  | 谁负责改动       |
 | ----------------- | ------------------------------------- | ---------------- |
-| `compose.yaml`    | Docker Compose 服务编排（dev：单 dev 容器跑 3 个 node 进程） | 所有人（PR 必填）|
-| `compose.prod.yaml` | 生产环境独立编排（3 个 node 服务各自独立容器） | 全栈 / 运维 |
+| `compose.yaml`    | Docker Compose 服务编排（dev：dev 容器跑 frontend + backend，hermes 走开源镜像独立容器） | 所有人（PR 必填）|
+| `compose.prod.yaml` | 生产环境独立编排（各服务独立容器） | 全栈 / 运维 |
 | `.env`            | 环境变量（DB 凭据等）                 | 所有人（不进库） |
 | `package.json`    | monorepo 根 —— dev 容器从这里启动 concurrently | 所有人 |
-| `pnpm-workspace.yaml` | pnpm workspace 配置，串 frontend / backend / .hermes | 所有人 |
+| `pnpm-workspace.yaml` | pnpm workspace 配置，串 frontend + backend | 所有人 |
 | `README.md`       | 项目介绍、架构、命令、端口            | 所有人           |
 | `AGENTS.md`       | 本文件 —— 规则文档                    | 所有人           |
 | `frontend/`        | Vue 3 前端代码（含 Dockerfile + nginx.conf）      | 前端 / 全栈      |
 | `backend/`         | Node.js 后端 API（含 Dockerfile）                  | 后端 / 全栈      |
-| `.hermes/`         | AI Agent 核心环境（**code + 能力 + 资产 都在内**，含 Dockerfile）| AI 工程师        |
-| `.hermes/SOUL.md`  | Agent 人格 / 价值观（散文式，定义"我为何这样做"）  | AI 工程师        |
-| `.hermes/identity.json`  | Agent 身份 / 能力清单 / 边界 / 接口（机器可读） | AI 工程师        |
-| `.hermes/personality.json` | Agent 表达风格参数（语气、共情、正式度等）   | AI 工程师        |
-| `.hermes/skills/`  | 可调用的高阶能力（组合多个 tools）                | AI 工程师        |
-| `.hermes/hooks/`   | 生命周期事件回调（消息 / 工具 / session）         | AI 工程师        |
-| `.hermes/tools/`   | 原子工具注册                                      | AI 工程师        |
-| `.hermes/plugins/` | 外部插件（动态加载，需注册）                      | AI 工程师        |
-| `.hermes/prompts/` | Prompt 模板库                                     | AI 工程师        |
-| `.hermes/wiki/`    | 知识库 / 参考文档（RAG 源、事实性资料）           | 研究者 / AI 工程师 |
-| `.hermes/memory/`  | 长期记忆 / 学习成果                               | AI 工程师        |
-| `.hermes/cache/`   | Embedding / 推导中间结果                          | AI 工程师        |
-| `.hermes/src/`     | Agent runtime 源码                                | AI 工程师        |
+| `.hermes/`         | Hermes Agent 运行时数据持久化挂载点（git 只跟踪 `.gitkeep`，容器数据走 bind mount 到 `/opt/data`） | 全栈             |
 | `db/`              | SQL 初始化脚本、迁移                              | 后端             |
 | `docs/`            | 设计文档、CHANGELOG、协议、备份策略、部署文档     | 研究者 / 全员    |
 | postgres 容器      | 被试 session、原始作答、AI 调用日志（**不进 git**）| 后端             |
+| `hermes` 容器      | Hermes Agent 内部状态（**不进 git**）            | AI 工程师        |
 
 ---
 
 ## Docker 化资产
 
-每个服务都有生产级 Dockerfile。dev 走 `compose.yaml`，prod 走 `compose.prod.yaml`。
+dev 走 `compose.yaml`，prod 走 `compose.prod.yaml`。Hermes Agent **不构建自己的镜像**，直接拉 `nousresearch/hermes-agent:latest`，数据走 bind mount。
 
 | 文件                       | 用途                                       | 谁负责           |
 | -------------------------- | ------------------------------------------ | ---------------- |
-| `compose.yaml`             | 开发环境编排（bind mount + 调试端口）       | 所有人           |
-| `compose.prod.yaml`        | 生产环境编排（应用 docker 化、non-root）     | 全栈 / 运维      |
+| `compose.yaml`             | 开发环境编排（dev 容器 + hermes 开源镜像）  | 所有人           |
+| `compose.prod.yaml`        | 生产环境编排（独立容器，hermes 仍用官方镜像 + `hermes-data` 卷） | 全栈 / 运维 |
 | `frontend/Dockerfile`      | 前端多阶段构建（Vite → nginx）              | 前端 / 全栈      |
 | `frontend/nginx.conf`      | 前端 nginx 配置（SPA fallback + API 反代）  | 前端 / 全栈      |
 | `backend/Dockerfile`       | 后端多阶段构建（pnpm build → node:alpine）  | 后端 / 全栈      |
-| `.hermes/Dockerfile`       | Hermes 多阶段构建（核心资产 bake-in）       | AI 工程师        |
 | `*/.dockerignore`          | 各服务构建上下文排除                        | 跟 Dockerfile 同人 |
 | `docs/DEPLOYMENT.md`       | 部署流程 / 升级 / 回滚 / 数据持久化         | 所有人           |
 

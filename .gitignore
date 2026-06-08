@@ -43,9 +43,11 @@ coverage/
 *.lcov
 
 # ---- Hermes Agent runtime ----
-# memory/ 与 cache/ 是核心资产，**在 ./.hermes/ 下，进 git**
-# 被试 session 数据走 postgres，不进 ./.hermes/
-.hermes/node_modules/
+# .hermes/ 是 Nous Research Hermes Agent 的 bind mount 持久化点
+# 容器内 ~/.hermes 全部数据（config.yaml / state.db / kanban.db / skills/* / cron/ / 锁文件 等）
+# 全部不进 git；git 只跟踪 .hermes/.gitkeep 占位文件
+.hermes/*
+!.hermes/.gitkeep
 
 # ---- Misc ----
 *.tmp

@@ -1,31 +1,30 @@
 # =============================================================
-# 心理学实验/问卷 AI Agent 平台 — 开发环境
+# experiment-app — 开发环境
 # =============================================================
-# 端口速查（dev 容器内 localhost）:
+# 端口速查：
 #   🟡 5173   - Vue 3 前端（Vite dev）
 #   🟡 4000   - Node.js 后端 API
-#   🟡 9229   - backend Node inspector（VSCode/Chrome 调试）
-#   🟡 9230   - hermes Node inspector
-#   🟡 7777   - Hermes AI Agent runtime
+#   🟡 9229   - backend Node inspector
+#   🟡 8642   - Hermes Agent Gateway（Nous Research 开源镜像）
 #   🟡 5432   - PostgreSQL
 #   🟡 11434  - Ollama LLM
 #   🟡 8080   - Adminer
 # =============================================================
+# 架构（v0.1.0）：
+#   frontend + backend 同容器（dev 容器跑 2 进程）— v0.0.3 设计保留
+#   hermes 用 Nous Research 开源镜像 nousresearch/hermes-agent:latest
+#   — 我们在它上面做心理学实验/问卷的二次开发
+#
 # 目录结构：
 #   .
 #   ├── compose.yaml
 #   ├── .env
-#   ├── package.json              ← monorepo 根（dev 容器从这里启动）
+#   ├── package.json              ← monorepo 根（frontend + backend 两子包）
 #   ├── pnpm-workspace.yaml
 #   ├── frontend/                 ← Vue 3 + Vite（待填充）
 #   ├── backend/                  ← Node.js API（待填充）
-#   └── .hermes/                  ← AI Agent 核心环境（待填充）
-# =============================================================
-#
-# ⚠️  Node 服务合并说明（v0.0.3）：
-#   frontend / backend / hermes 都是 node:22-alpine，共享同一 dev 容器，
-#   三个 dev 进程并行（concurrently）。少拉镜像、共享 pnpm store、
-#   启动更快、依赖装一次。生产仍走 compose.prod.yaml 的独立 3 容器。
+#   └── .hermes/                  ← Hermes Agent 运行时数据持久化（gitignore 容器数据）
+#       └── .gitkeep              ← 钉住空目录，compose bind mount 需要源目录存在
 # =============================================================
 
 x-logging: &default-logging
@@ -37,9 +36,8 @@ x-logging: &default-logging
 services:
 
   # ===========================================================
-  # 1. dev — monorepo 统一开发容器
-  #    跑 frontend (Vite) + backend (Node) + hermes (Agent) 三个 dev 进程
-  #    🟡 5173 / 4000 / 9229 / 9230 / 7777
+  # 1. dev — frontend + backend 同容器（v0.0.3 设计保留）
+  #    🟡 5173 / 4000 / 9229
   # ===========================================================
   dev:
     image: node:22-alpine
@@ -48,36 +46,29 @@ services:
     ports:
       - "5173:5173"                # 🟡 Vite dev server
       - "4000:4000"                # 🟡 backend API
-      - "7777:7777"                # 🟡 Hermes Agent runtime
       - "9229:9229"                # 🟡 backend Node inspector
-      - "9230:9230"                # 🟡 hermes Node inspector
     working_dir: /workspace
     volumes:
-      # monorepo 三个子包统一挂载 → 改代码即热重载
       - ./frontend:/workspace/frontend
       - ./backend:/workspace/backend
-      - ./.hermes:/workspace/.hermes
-      # 共享 pnpm store → 三个子包的依赖只装一次
       - pnpm-store:/workspace/.pnpm-store
-      # 根 package.json + workspace 配置
       - ./package.json:/workspace/package.json:ro
       - ./pnpm-workspace.yaml:/workspace/pnpm-workspace.yaml:ro
     environment:
       - NODE_ENV=development
       - PNPM_HOME=/workspace/.pnpm-store
-      # 三个 dev 进程在容器内通过 localhost 互访
+      # 容器内通过服务名访问 hermes（独立容器）
       - VITE_API_BASE_URL=http://localhost:4000
-      - VITE_HERMES_URL=http://localhost:7777
+      - VITE_HERMES_URL=http://hermes:8642
       - DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
       - OLLAMA_BASE_URL=http://ollama:11434
-      - HERMES_URL=http://localhost:7777
-      - HERMES_PORT=7777
-      - HERMES_HOST=0.0.0.0
+      - HERMES_URL=http://hermes:8642
+      - HERMES_PORT=8642
       - HOST=0.0.0.0
     command: >
       sh -c "
         corepack enable &&
-        (test -d .pnpm-store/v3 || pnpm install) &&
+        pnpm install &&
         pnpm dev
       "
     depends_on:
@@ -85,12 +76,46 @@ services:
         condition: service_healthy
       ollama:
         condition: service_started
+      hermes:
+        condition: service_started
     logging: *default-logging
     networks:
       - psych-net
 
   # ===========================================================
-  # 2. PostgreSQL — 数据库
+  # 2. hermes — Nous Research 开源 AI Agent
+  #    🟡 8642
+  #    官方镜像：nousresearch/hermes-agent:latest
+  #    28.4k Star，MIT 开源，本地数据存 ~/.hermes
+  #    我们在它上面做心理学实验/问卷业务定制
+  # ===========================================================
+  hermes:
+    image: nousresearch/hermes-agent:latest
+    container_name: psych-hermes
+    restart: unless-stopped
+    ports:
+      - "8642:8642"                # 🟡 Gateway 端口
+    volumes:
+      # Hermes Agent 数据持久化：配置 / API Key / sessions / memories / skills / state.db
+      - ./.hermes:/opt/data
+    environment:
+      - TZ=Asia/Shanghai
+      # 可选：预填 provider/api key（也可 hermes setup 时交互填）
+      # - OPENAI_API_KEY=
+      # - OPENROUTER_API_KEY=
+      # - ANTHROPIC_API_KEY=
+      # - DEEPSEEK_API_KEY=
+      # - DASHSCOPE_API_KEY=
+    command: ["gateway", "run"]
+    depends_on:
+      ollama:
+        condition: service_started
+    logging: *default-logging
+    networks:
+      - psych-net
+
+  # ===========================================================
+  # 3. PostgreSQL — 数据库
   #    🟡 5432
   # ===========================================================
   postgres:
@@ -105,7 +130,6 @@ services:
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
     volumes:
       - postgres-data:/var/lib/postgresql/data
-      # 首次启动自动跑初始化 SQL（可选：建表、灌种子数据）
       # - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
@@ -117,8 +141,9 @@ services:
       - psych-net
 
   # ===========================================================
-  # 3. Ollama — 本地 LLM 推理
+  # 4. Ollama — 本地 LLM 推理
   #    🟡 11434
+  #    Hermes Agent 可直接走 OLLAMA_BASE_URL=http://ollama:11434 调用
   # ===========================================================
   ollama:
     image: ollama/ollama:latest
@@ -144,7 +169,7 @@ services:
       - psych-net
 
   # ===========================================================
-  # 4. Adminer — 数据库管理 UI（开发期好用，可选）
+  # 5. Adminer — 数据库管理 UI（开发期好用，可选）
   #    🟡 8080
   # ===========================================================
   adminer:
@@ -173,4 +198,4 @@ networks:
 volumes:
   postgres-data:
   ollama-data:
-  pnpm-store:                      # 三个 node 子包共享 pnpm store
+  pnpm-store:                      # frontend + backend 共享 pnpm store

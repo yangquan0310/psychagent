@@ -8,10 +8,9 @@
     "node": ">=22.0.0"
   },
   "scripts": {
-    "dev": "concurrently -n frontend,backend,hermes -c blue,green,magenta \"pnpm --filter frontend dev\" \"pnpm --filter backend dev\" \"pnpm --filter hermes dev\"",
+    "dev": "concurrently -n frontend,backend -c blue,green \"pnpm --filter frontend dev\" \"pnpm --filter backend dev\"",
     "dev:frontend": "pnpm --filter frontend dev",
     "dev:backend": "pnpm --filter backend dev",
-    "dev:hermes": "pnpm --filter hermes dev",
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
     "lint": "pnpm -r lint",

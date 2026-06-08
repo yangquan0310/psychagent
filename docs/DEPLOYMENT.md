@@ -37,13 +37,13 @@
 
 ## 构建
 
-每个服务都有自己的 Dockerfile，多阶段构建：
+frontend / backend 自己构建；**hermes 直接拉 Nous Research 官方镜像**（MIT 开源，不构建自有镜像）：
 
-| 服务     | Dockerfile                | 构建命令                                                       |
-| -------- | ------------------------- | -------------------------------------------------------------- |
-| frontend | `frontend/Dockerfile`     | `docker build -t experiment-app/frontend:v0.1.0 ./frontend`   |
-| backend  | `backend/Dockerfile`      | `docker build -t experiment-app/backend:v0.1.0 ./backend`     |
-| hermes   | `.hermes/Dockerfile`      | `docker build -t experiment-app/hermes:v0.1.0 ./.hermes`      |
+| 服务     | 镜像源                                                | 拉取/构建命令                                                                 |
+| -------- | ----------------------------------------------------- | ------------------------------------------------------------------------------ |
+| frontend | 自建（多阶段）                                        | `docker build -t experiment-app/frontend:${TAG} ./frontend`                    |
+| backend  | 自建（多阶段）                                        | `docker build -t experiment-app/backend:${TAG} ./backend`                      |
+| hermes   | `nousresearch/hermes-agent:${TAG}`（直接拉）          | `docker pull nousresearch/hermes-agent:${TAG}`                                 |
 
 ## 启动
 
@@ -85,9 +85,8 @@ TAG=v0.1.0 docker compose -f compose.prod.yaml up -d
 | ------------ | ------------------------------- | --------------------------------- |
 | Postgres     | 命名卷 `postgres-data`          | 定时 `pg_dump` 到 S3/OSS          |
 | Ollama 模型  | 命名卷 `ollama-data`            | 不备份（可重新下载）              |
-| Hermes memory| 命名卷 `hermes-memory`          | 重要资产，可考虑 git-archive 同步  |
-| Hermes cache | 命名卷 `hermes-cache`           | 派生数据，丢失可重建              |
-| 被试数据     | postgres（**不进** `/.hermes/`） | 加密 + 异地备份，详见 `BACKUP.md` |
+| Hermes data  | 命名卷 `hermes-data`            | config / API Key / sessions / memories / skills / state.db 全部，**不**进 git   |
+| 被试数据     | postgres（**不进** `hermes` 容器） | 加密 + 异地备份，详见 `BACKUP.md` |
 
 ## 监控 / 日志
 
@@ -124,7 +123,7 @@ TAG=v0.1.0 docker compose -f compose.prod.yaml up -d
 
 | 项               | dev (`compose.yaml`)         | prod (`compose.prod.yaml`)               |
 | ---------------- | ---------------------------- | ---------------------------------------- |
-| 镜像来源         | 官方基础镜像（直接拉）       | 自己 Dockerfile build                    |
+| 镜像来源         | 官方基础镜像 + 上游 Hermes 镜像 | frontend/backend 自己 build / hermes 拉上游 |
 | 源码             | bind mount                   | bake-in 镜像                              |
 | 依赖安装         | 容器启动时 `pnpm install`    | build 时 `pnpm install --frozen-lockfile`|
 | 调试端口         | 全开（9229 等）              | 全关                                     |
