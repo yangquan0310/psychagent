@@ -146,8 +146,9 @@ projectsRoute.get('/:id', async (c) => {
   if (!project) {
     return c.json({ error: 'Not Found', message: 'project not found' }, 404)
   }
+  // 非 owner 一律 404（防枚举 —— 与 materials/chat 路由一致）
   if (project.owner_id !== ctx.id) {
-    return c.json({ error: 'Forbidden', message: 'not the owner of this project' }, 403)
+    return c.json({ error: 'Not Found', message: 'project not found' }, 404)
   }
   return c.json({ project }, 200)
 })
@@ -245,15 +246,8 @@ projectsRoute.patch('/:id', async (c) => {
 
   const result = await pool.query<ProjectRow>(sql, params)
   if (result.rowCount === 0) {
-    // 区分 404（不存在或非 owner）和 403（存在但非 owner）
-    const check = await pool.query<{ owner_id: string }>(
-      `SELECT owner_id FROM projects WHERE id = $1`,
-      [id],
-    )
-    if (check.rowCount === 0) {
-      return c.json({ error: 'Not Found', message: 'project not found' }, 404)
-    }
-    return c.json({ error: 'Forbidden', message: 'not the owner of this project' }, 403)
+    // 非 owner 一律 404（防枚举 —— 与 GET /:id / materials / chat 保持一致）
+    return c.json({ error: 'Not Found', message: 'project not found' }, 404)
   }
   return c.json({ project: result.rows[0] }, 200)
 })
@@ -268,18 +262,15 @@ projectsRoute.delete('/:id', async (c) => {
     return c.json({ error: 'Bad Request', message: 'id must be a UUID' }, 400)
   }
 
-  // 先看是否存在 + 鉴权
-  const check = await pool.query<{ owner_id: string }>(
-    `SELECT owner_id FROM projects WHERE id = $1`,
-    [id],
+  // 用 owner_id 做 WHERE 条件 —— 非 owner 等同于 0 行
+  const del = await pool.query(
+    `DELETE FROM projects WHERE id = $1 AND owner_id = $2`,
+    [id, ctx.id],
   )
-  if (check.rowCount === 0) {
+  if (del.rowCount === 0) {
+    // 不存在 OR 非 owner 一律 404（防枚举）
     return c.json({ error: 'Not Found', message: 'project not found' }, 404)
   }
-  if (check.rows[0]?.owner_id !== ctx.id) {
-    return c.json({ error: 'Forbidden', message: 'not the owner of this project' }, 403)
-  }
 
-  await pool.query(`DELETE FROM projects WHERE id = $1`, [id])
   return c.body(null, 204)
 })

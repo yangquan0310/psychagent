@@ -42,6 +42,8 @@ import { experimentsRoute } from './routes/experiments.js'
 import { responsesRoute } from './routes/responses.js'
 import { authRoute } from './routes/auth.js'
 import { projectsRoute } from './routes/projects.js'
+import { materialsRoute } from './routes/materials.js'
+import { chatRoute } from './routes/chat.js'
 
 const app = new Hono()
 
@@ -75,6 +77,11 @@ app.route('/api/auth', authRoute)
 // 业务：projects CRUD（v0.3.0+；受 requireUser 保护）
 app.route('/api/projects', projectsRoute)
 
+// 业务：materials CRUD（v0.3.0+；嵌套在 /api/projects/:id/materials）
+// 注意：Hono 嵌套挂载 — chatRoute/materialsRoute 都在 '/api/projects/:id/...' 下
+app.route('/api/projects/:id/materials', materialsRoute)
+app.route('/api/projects/:id/chat', chatRoute)
+
 // ---------- 健康检查（含 DB + Hermes状态） ----------
 
 app.get('/health', async (c) => {
@@ -98,7 +105,7 @@ app.get('/health', async (c) => {
 app.get('/api/v1/info', (c) =>
  c.json({
  name: 'experiment-app-backend',
- description: '心理学实验/问卷业务 API（v0.3.0+：统一 user鉴权 + projects/materials 等）',
+ description: '心理学实验/问卷业务 API（v0.3.0+：统一 user鉴权 + projects/materials/chat 等）',
  version: '0.3.0',
  endpoints: {
  health: 'GET /health',
@@ -106,6 +113,10 @@ app.get('/api/v1/info', (c) =>
  auth: 'POST /api/auth/register, POST /api/auth/login, GET /api/auth/me',
  projects:
  'GET /api/projects, POST /api/projects, GET /api/projects/:id, PATCH /api/projects/:id, DELETE /api/projects/:id',
+ materials:
+ 'GET /api/projects/:id/materials, POST /api/projects/:id/materials (multipart), GET /api/projects/:id/materials/:mid, GET /api/projects/:id/materials/:mid/file, DELETE /api/projects/:id/materials/:mid',
+ chat:
+ 'GET /api/projects/:id/chat/sessions, POST /api/projects/:id/chat/sessions, GET /api/projects/:id/chat/sessions/:sid/messages, POST /api/projects/:id/chat/sessions/:sid/messages (调 hermes)',
  experiments: 'GET /api/v1/experiments, GET /api/v1/experiments/:id',
  subjects: 'POST /api/v1/subjects, GET /api/v1/subjects/:id',
  responses:

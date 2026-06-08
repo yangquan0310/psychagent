@@ -65,6 +65,10 @@ services:
       - HERMES_URL=http://hermes:8642
       - HERMES_PORT=8642
       - HOST=0.0.0.0
+      # 业务：materials 上传目录（与 /workspace/uploads bind mount 对齐）
+      - UPLOAD_DIR=/workspace/uploads
+      # 业务：JWT 签名密钥（dev 期硬编码占位即可；prod 必须 .env 注入强随机串）
+      - JWT_SECRET=dev-only-insecure-user-jwt-secret-change-me
     command: >
       sh -c "
         corepack enable &&

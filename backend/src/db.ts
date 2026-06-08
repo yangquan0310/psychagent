@@ -91,8 +91,43 @@ export interface MaterialRow {
 
 /** JWT 载荷 —— 放在 Hono context 上的 'user' 变量 */
 export interface UserContext {
- id: string
- email: string
+  id: string
+  email: string
+}
+
+/** chat_sessions 表行 —— 研究者 ↔ Hermes 对话会话（v0.3.0+） */
+export interface ChatSessionRow {
+  id: string
+  project_id: string
+  app_id: string | null
+  created_at: Date
+}
+
+/** chat_messages 表行 */
+export interface ChatMessageRow {
+  id: string
+  session_id: string
+  role: 'user' | 'assistant' | 'system'
+  content: string
+  attachments: unknown
+  created_at: Date
+}
+
+/** apps 表行 —— 业务补充类型 */
+export interface AppRow {
+  id: string
+  project_id: string
+  name: string
+  current_version_id: string | null
+  status: 'draft' | 'published' | 'archived'
+  created_at: Date
+}
+
+/** materials 列表裁剪视图（chat context 用） */
+export interface MaterialListItem {
+  id: string
+  kind: 'text' | 'image' | 'audio' | 'video' | 'json'
+  name: string
 }
 
 // ---------- 旧表类型保留（v0.2.0 demo 期：experiments / subjects / responses / ai_calls） ----------
