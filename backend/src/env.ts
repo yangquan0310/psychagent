@@ -29,4 +29,14 @@ export const env = {
 
  // DB —— DATABASE_URL必填，容器内由 compose.yaml注入
  DATABASE_URL: required('DATABASE_URL'),
+
+ // user JWT 签名密钥 —— 容器内由 compose.yaml 注入
+ // 缺省值仅供 dev 启动不报错；生产环境必须在 .env 里设强随机串：
+ //   openssl rand -hex 32
+ JWT_SECRET: optional('JWT_SECRET', 'dev-only-insecure-user-jwt-secret-change-me'),
+ JWT_TTL_SECONDS: Number(optional('JWT_TTL_SECONDS', '86400')),
+
+ // 上传目录 ——容器内走 /app/uploads（与 compose.yaml bind mount 保持一致）
+ UPLOAD_DIR: optional('UPLOAD_DIR', '/app/uploads'),
+ UPLOAD_MAX_BYTES: Number(optional('UPLOAD_MAX_BYTES', String(50 * 1024 * 1024))),
 }
