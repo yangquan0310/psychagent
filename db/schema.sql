@@ -1,133 +1,179 @@
 -- =============================================================
--- experiment-app — 数据库初始化脚本（v0.2.0 demo）
+-- experiment-app — 数据库初始化脚本（v0.3.0+ 新数据模型）
 -- =============================================================
 -- 设计原则（AGENTS.md 数据分层）：
--- * 被试数据隔离：所有 PII-风险数据放 subject_data schema
--- *匿名化：DB 里只存 subject_id（UUID），不存姓名/邮箱/IP
--- * 可追溯：所有 AI 调用落库（时间/输入摘要/输出/模型/被试关联）
--- * 可复现：实验元数据 + prompt模板全留底
--- *状态字段：responses 加 status跟踪调用生命周期
--- * hermes_skill：每个实验关联 Hermes skill（便于多 skill路由）
+-- * 单一 schema（public）+ project_id 隔离
+--   旧版 subject_data schema 整体废弃，被试数据按 project 走
+-- * 匿名化：DB 里只存 subject_id / user_id（UUID），不存姓名/邮箱/IP
+-- * 可追溯：所有 AI 调用走 app_versions.manifest 留底；运行数据走 runs / run_events
+-- * 可复现：projects + apps + app_versions 完整记录实验定义
+-- * 不分主试/被试：users 表统一存所有用户（参与者 / 研究者 / 管理员）
 -- =============================================================
 
--- 被试数据专用 schema（隔离，便于单独备份/导出/销毁）
-CREATE SCHEMA IF NOT EXISTS subject_data;
+-- 启用 pgcrypto 用于 gen_random_uuid()
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 -- -------------------------------------------------------------
--- 表1: experiments —— 实验元数据（研究者设计）
--- demo 期只放 "open-ended" 一种题型，后续可扩展 likert / multi-choice
+-- 清理旧 schema（v0.2.0 demo 期数据模型，已废弃）
 -- -------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS subject_data.experiments (
- id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
- name TEXT NOT NULL UNIQUE,
- description TEXT,
- --题型：open-ended / likert / multi-choice（demo 只用 open-ended）
- kind TEXT NOT NULL DEFAULT 'open-ended'
- CHECK (kind IN ('open-ended', 'likert', 'multi-choice')),
- --提示词模板 —— 把被试的作答用 {response} 占位插入
- prompt_template TEXT NOT NULL,
- --关联的 Hermes skill（demo 期固定 psych-experiment）
- hermes_skill TEXT NOT NULL DEFAULT 'psych-experiment',
- is_active BOOLEAN NOT NULL DEFAULT TRUE,
- created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
- updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+DROP SCHEMA IF EXISTS subject_data CASCADE;
+
+-- =============================================================
+-- 表 1: users —— 统一用户表（参与者 / 研究者 / 管理员都在这里）
+-- =============================================================
+CREATE TABLE IF NOT EXISTS users (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  email TEXT UNIQUE NOT NULL,
+  password_hash TEXT NOT NULL,
+  display_name TEXT,
+  created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
--- -------------------------------------------------------------
--- 表2: subjects —— 被试（匿名，UUID标识）
--- demo 期不需要知情同意表单（v0.2.0 demo演示用），
---后续 v0.3.0 加 consent_at / consent_version
--- -------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS subject_data.subjects (
- id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
- --匿名 ID：前端 localStorage 里也存一份，便于历史拉取
- anonymous_id TEXT NOT NULL UNIQUE,
- -- 可选：年龄/性别等聚合统计字段（demo暂不采集）
- demographics JSONB,
- created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+-- =============================================================
+-- 表 2: projects —— 项目（一个项目 = 一组研究 + 素材 + apps）
+-- =============================================================
+CREATE TABLE IF NOT EXISTS projects (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_id UUID REFERENCES users(id) NOT NULL,
+  name TEXT NOT NULL,
+  description TEXT,
+  status TEXT DEFAULT 'draft' CHECK (status IN ('draft','published','archived')),
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
 );
+CREATE INDEX IF NOT EXISTS idx_projects_owner ON projects(owner_id);
 
--- -------------------------------------------------------------
--- 表3: responses —— 被试作答（一道题 = 一条记录）
--- -------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS subject_data.responses (
- id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
- experiment_id UUID NOT NULL REFERENCES subject_data.experiments(id) ON DELETE CASCADE,
- subject_id UUID NOT NULL REFERENCES subject_data.subjects(id) ON DELETE CASCADE,
- -- 被试的原始作答（文本）
- content TEXT NOT NULL,
- --状态：pending → submitted → ai-responded → failed
- status TEXT NOT NULL DEFAULT 'pending'
- CHECK (status IN ('pending', 'submitted', 'ai-responded', 'failed')),
- -- AI 的回复（response阶段写回）
- ai_reply TEXT,
- created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
- updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+-- =============================================================
+-- 表 3: materials —— 素材（text/image/audio/video/json）
+-- 被 project 引用；cascade 删除随项目走
+-- =============================================================
+CREATE TABLE IF NOT EXISTS materials (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  project_id UUID REFERENCES projects(id) ON DELETE CASCADE NOT NULL,
+  kind TEXT CHECK (kind IN ('text','image','audio','video','json')) NOT NULL,
+  name TEXT NOT NULL,
+  content TEXT,
+  file_path TEXT,
+  meta JSONB DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ DEFAULT NOW()
 );
+CREATE INDEX IF NOT EXISTS idx_materials_project ON materials(project_id);
 
-CREATE INDEX IF NOT EXISTS idx_responses_experiment
- ON subject_data.responses(experiment_id);
-CREATE INDEX IF NOT EXISTS idx_responses_subject
- ON subject_data.responses(subject_id);
-CREATE INDEX IF NOT EXISTS idx_responses_created
- ON subject_data.responses(created_at DESC);
-
--- -------------------------------------------------------------
--- 表4: ai_calls —— AI 调用审计（每次 hermes 调用一条记录）
--- 用于：可追溯 /行为分析 /后续模型替换对比
--- -------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS subject_data.ai_calls (
- id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
- response_id UUID NOT NULL REFERENCES subject_data.responses(id) ON DELETE CASCADE,
- -- Hermes session ID（便于在 Hermes侧定位原始会话）
- hermes_session_id TEXT,
- --使用的模型（如 qwen3:8b / gpt-4o / claude-sonnet-4-5）
- model TEXT,
- --发送给 hermes 的 prompt（截断存，避免超长）
- prompt_excerpt TEXT,
- -- hermes 的输出（截断存）
- output_excerpt TEXT,
- -- 调用耗时（毫秒）
- latency_ms INTEGER,
- --错误信息（如果有）
- error TEXT,
- created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+-- =============================================================
+-- 表 4: apps —— 实验小程序（researcher 创建的运行时单元）
+-- current_version_id 指向 app_versions（DEFERRABLE 处理循环引用）
+-- =============================================================
+CREATE TABLE IF NOT EXISTS apps (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  project_id UUID REFERENCES projects(id) ON DELETE CASCADE NOT NULL,
+  name TEXT NOT NULL,
+  current_version_id UUID,
+  status TEXT DEFAULT 'draft' CHECK (status IN ('draft','published','archived')),
+  created_at TIMESTAMPTZ DEFAULT NOW()
 );
+CREATE INDEX IF NOT EXISTS idx_apps_project ON apps(project_id);
 
-CREATE INDEX IF NOT EXISTS idx_ai_calls_response
- ON subject_data.ai_calls(response_id);
+-- =============================================================
+-- 表 5: app_versions —— app 的版本（program.js 是 Hermes 可执行脚本）
+-- source_chat_id 反向关联生成该版本的 chat session
+-- =============================================================
+CREATE TABLE IF NOT EXISTS app_versions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  app_id UUID REFERENCES apps(id) ON DELETE CASCADE NOT NULL,
+  version INT NOT NULL,
+  program_js TEXT NOT NULL,
+  manifest JSONB DEFAULT '{}'::jsonb,
+  source_chat_id UUID,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  UNIQUE(app_id, version)
+);
+CREATE INDEX IF NOT EXISTS idx_app_versions_app ON app_versions(app_id);
 
--- -------------------------------------------------------------
+-- apps.current_version_id -> app_versions.id（DEFERRABLE INITIALLY DEFERRED 解决循环）
+ALTER TABLE apps DROP CONSTRAINT IF EXISTS apps_current_version_fk;
+ALTER TABLE apps ADD CONSTRAINT apps_current_version_fk
+  FOREIGN KEY (current_version_id) REFERENCES app_versions(id) DEFERRABLE INITIALLY DEFERRED;
+
+-- =============================================================
+-- 表 6: chat_sessions —— 对话会话（研究者和 Hermes 协同生成 app 时用）
+-- =============================================================
+CREATE TABLE IF NOT EXISTS chat_sessions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  project_id UUID REFERENCES projects(id) ON DELETE CASCADE NOT NULL,
+  app_id UUID REFERENCES apps(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_chat_sessions_project ON chat_sessions(project_id);
+
+-- app_versions.source_chat_id -> chat_sessions.id（DEFERRABLE）
+ALTER TABLE app_versions DROP CONSTRAINT IF EXISTS app_versions_source_chat_fk;
+ALTER TABLE app_versions ADD CONSTRAINT app_versions_source_chat_fk
+  FOREIGN KEY (source_chat_id) REFERENCES chat_sessions(id) DEFERRABLE INITIALLY DEFERRED;
+
+-- =============================================================
+-- 表 7: chat_messages —— 对话消息
+-- =============================================================
+CREATE TABLE IF NOT EXISTS chat_messages (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  session_id UUID REFERENCES chat_sessions(id) ON DELETE CASCADE NOT NULL,
+  role TEXT CHECK (role IN ('user','assistant','system')) NOT NULL,
+  content TEXT NOT NULL,
+  attachments JSONB DEFAULT '[]'::jsonb,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chat_messages(session_id, created_at);
+
+-- =============================================================
+-- 表 8: runs —— 一次实验运行（被试作答一次 = 一条 run）
+-- 锁定 app_version_id 而不是 app_id，确保实验可复现
+-- =============================================================
+CREATE TABLE IF NOT EXISTS runs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  project_id UUID REFERENCES projects(id) ON DELETE CASCADE NOT NULL,
+  app_version_id UUID REFERENCES app_versions(id) NOT NULL,
+  participant_user_id UUID REFERENCES users(id) NOT NULL,
+  status TEXT DEFAULT 'active' CHECK (status IN ('active','completed','abandoned','error')),
+  started_at TIMESTAMPTZ DEFAULT NOW(),
+  ended_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_runs_project ON runs(project_id);
+CREATE INDEX IF NOT EXISTS idx_runs_participant ON runs(participant_user_id);
+
+-- =============================================================
+-- 表 9: run_events —— 运行期事件流（点击/翻页/AI 调用/网络异常 ...）
+-- seq BIGSERIAL 保证单 run 内事件顺序稳定（client 时钟可能漂）
+-- =============================================================
+CREATE TABLE IF NOT EXISTS run_events (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  run_id UUID REFERENCES runs(id) ON DELETE CASCADE NOT NULL,
+  ts TIMESTAMPTZ DEFAULT NOW(),
+  seq BIGSERIAL,
+  kind TEXT NOT NULL,
+  payload JSONB DEFAULT '{}'::jsonb
+);
+CREATE INDEX IF NOT EXISTS idx_run_events_run ON run_events(run_id, seq);
+
+-- =============================================================
+-- 表 10: run_data —— 运行期 key-value 持久化数据（被试作答 / 量表分数等）
+-- 区别于 run_events：run_data 是 final state，events 是过程流
+-- =============================================================
+CREATE TABLE IF NOT EXISTS run_data (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  run_id UUID REFERENCES runs(id) ON DELETE CASCADE NOT NULL,
+  key TEXT NOT NULL,
+  value JSONB,
+  meta JSONB DEFAULT '{}'::jsonb,
+  recorded_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_run_data_run ON run_data(run_id, key);
+
+-- =============================================================
 -- updated_at 自动维护 trigger
--- -------------------------------------------------------------
-CREATE OR REPLACE FUNCTION subject_data.set_updated_at()
-RETURNS TRIGGER AS $$
-BEGIN
- NEW.updated_at = NOW();
- RETURN NEW;
-END;
+-- =============================================================
+CREATE OR REPLACE FUNCTION touch_updated_at() RETURNS TRIGGER AS $$
+BEGIN NEW.updated_at = NOW(); RETURN NEW; END;
 $$ LANGUAGE plpgsql;
 
-DROP TRIGGER IF EXISTS trg_experiments_updated ON subject_data.experiments;
-CREATE TRIGGER trg_experiments_updated
- BEFORE UPDATE ON subject_data.experiments
- FOR EACH ROW EXECUTE FUNCTION subject_data.set_updated_at();
-
-DROP TRIGGER IF EXISTS trg_responses_updated ON subject_data.responses;
-CREATE TRIGGER trg_responses_updated
- BEFORE UPDATE ON subject_data.responses
- FOR EACH ROW EXECUTE FUNCTION subject_data.set_updated_at();
-
--- -------------------------------------------------------------
--- demo种子数据 —— 一条 "开放式问卷" 实验
--- 让 demo 起容器后就能跑通完整闭环
--- -------------------------------------------------------------
-INSERT INTO subject_data.experiments (name, description, kind, prompt_template, hermes_skill)
-VALUES (
- 'demo-open-ended',
- 'v0.2.0 demo：开放式问卷。被试自由作答，Hermes 用 psych-experiment skill给予共情反馈。',
- 'open-ended',
- E'#角色\n你是研究助手，负责对被试的开放式作答给出共情、鼓励性的简短反馈（不超过200 字）。\n\n# 被试作答\n{response}\n\n# 输出\n- 不要复述被试的话\n- 不要给诊断或治疗建议\n- 用中文，语气温暖',
- 'psych-experiment'
-)
-ON CONFLICT (name) DO NOTHING;
+DROP TRIGGER IF EXISTS projects_touch ON projects;
+CREATE TRIGGER projects_touch BEFORE UPDATE ON projects
+  FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
