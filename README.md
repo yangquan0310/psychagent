@@ -3,6 +3,10 @@
 > 面向心理学研究场景的本地化 AI Agent 平台：动态生成实验范式、推送问卷、采集作答与行为数据，并对结果做基础分析。被试数据完全留在本机容器内，不出网。
 >
 > **底层 AI Agent 引擎采用 [Nous Research Hermes Agent](https://github.com/NousResearch/hermes-agent)**（28.4k+ Star，MIT 开源），本项目在其之上做心理学实验/问卷的二次开发。
+>
+> **两个 web app**：
+> - **frontend**（Vue 3）—— 给**被试 / 研究者**用，主要调 Hermes Agent 完成任务
+> - **admin-web**（Vue 3，v0.1.1 规划）—— 给**运维管理员**用，直接读 DB + 调管理 API
 
 ---
 
@@ -11,8 +15,9 @@
 把"实验/问卷设计 + 被试交互 + 数据采集 + AI 推理"整合到一套可一键拉起的本地开发环境里：
 
 - **完全本地化**：数据库、LLM 推理、Agent runtime 都跑在本机容器内，敏感数据不出网
-- **前后端分离**：Vue 3 前端 + Node.js 后端，职责清晰、便于多人协作
+- **双 web app 架构**：用户端（被试 / 研究者）+ 管理员端（运维 / 数据管理）—— 各走各的 API，避免权限串扰
 - **AI Agent 用上游开源镜像**：Hermes Agent 直接拉 `nousresearch/hermes-agent:latest`，自带持久记忆 / Skill 系统 / MCP 集成 / 多平台消息网关
+- **`.hermes/` 是开发应用**：项目级沉淀的 skills / 人格 / 行为规范都放这里（走 git 白名单），是"工作流资产"的活水源头
 - **本地 LLM 推理**：Ollama 跑本地模型，Hermes Agent 可直接调（provider 配置指向 `http://ollama:11434`）
 - **开箱即用的可观测性**：Node inspector、Adminer、Ollama 端口均暴露到主机
 
@@ -23,50 +28,66 @@
 ## 架构
 
 ```
-┌──────────────────────────────────────────────────────────────────────┐
-│                       psych-dev 容器                                 │
-│              node:22-alpine + pnpm workspace                         │
-│                                                                      │
-│   ┌────────────┐  localhost  ┌────────────┐                          │
-│   │  frontend  │ ◄────────► │  backend   │ ─── http://hermes:8642 ──┼──────┐
-│   │  Vite      │  :5173/:4k │  Node API  │                          │      │
-│   │  :5173     │            │  :4000     │                          │      │
-│   └────────────┘            └────────────┘                          │      │
-│         ▲                            │                              │      │
-│         │ localhost                  │ postgres:5432               │      │
-└─────────┼────────────────────────────┼──────────────────────────────┘      │
-          │ http                       │                                     │
-          ▼                            ▼                                     │
-   ┌──────────────┐             ┌──────────────┐       ┌──────────────────┐  │
-   │   浏览器      │             │  PostgreSQL  │       │  psych-hermes    │  │
-   │  开发者/被试  │             │   :5432      │       │  nousresearch/   │  │
-   └──────────────┘             └──────┬───────┘       │  hermes-agent    │  │
-                                       │               │  :8642           │  │
-                                ┌──────┴──────┐        │  data: .hermes/  │  │
-                                │  Adminer    │        └────────┬─────────┘  │
-                                │  :8080      │                 │ ollama      │
-                                └─────────────┘                 ▼             │
-                                                          ┌──────────┐       │
-                                                          │  Ollama  │       │
-                                                          │  :11434  │ ◄─────┘
-                                                          └──────────┘
+                            用户端（被试 / 研究者）            管理员端（运维）
+                              ┌──────────────┐                ┌──────────────┐
+                              │   浏览器      │                │   浏览器      │
+                              └──────┬───────┘                └──────┬───────┘
+                                     │ http                          │ http
+                                     ▼                                ▼
+┌──────────────────────────────────────────────────────────────────────────────────┐
+│                            psych-dev 容器                                         │
+│                       node:22-alpine + pnpm workspace                            │
+│                                                                                  │
+│   ┌────────────┐  localhost  ┌────────────┐        (v0.1.1 规划)                  │
+│   │  frontend  │ ◄────────► │  backend   │       ┌────────────┐  ┌────────────┐  │
+│   │  Vite      │  :5173/:4k │  Node API  │       │ admin-web  │◄►│admin-backend│ │
+│   │  :5173     │            │  :4000     │       │  Vue 3     │  │ Node API   │ │
+│   └────────────┘            └─────┬──────┘       │  :5174     │  │  :5000     │ │
+│                                  │               └────────────┘  └─────┬──────┘ │
+│                                  │ http://hermes:8642                  │        │
+│                                  │ AI Agent 调用                       │        │
+└──────────────────────────────────┼───────────────────────────────────────┼────────┘
+                                   │                                       │
+                                   ▼                                       ▼
+                            ┌──────────────┐                       ┌──────────────┐
+                            │  psych-hermes│                       │  PostgreSQL  │
+                            │  nousresearch/                       │   :5432      │
+                            │  hermes-agent │                       └──────┬───────┘
+                            │  :8642        │                              │
+                            │  data:.hermes/│                       ┌──────┴──────┐
+                            └──┬────────┬──┘                       │  Adminer    │
+                               │        │                          │  :8080      │
+                          容器 │        │ Ollama 调用               └─────────────┘
+                          沉淀 │        │
+                               ▼        ▼
+                         ┌─────────┐  ┌──────────┐
+                         │ .hermes/│  │  Ollama  │
+                         │ (bind   │  │  :11434  │
+                         │  mount) │  └──────────┘
+                         └─────────┘
+                         ▲
+                         │ 开发者往这里沉淀 skills
+                         │ (项目级白名单进 git)
 ```
 
 > dev 阶段把 `frontend` + `backend` 合并到一个 `psych-dev` 容器内并行跑（concurrently）。
+> **`admin-web` / `admin-backend` 是 v0.1.1 规划子包**——目前还没起，目录预留，路由在 `compose.yaml` 里规划。
 > **hermes 是独立容器**（Nous Research 开源镜像），端口 8642 Gateway，数据持久化到 `.hermes/` 目录。
-> 三个子包（frontend / backend）通过 `http://localhost:<port>` 互访，跨容器走服务名（`http://hermes:8642`）。
+> 项目级沉淀（skills / AGENTS.md / USER.md）走 git 白名单进 `.hermes/`，跟容器运行时数据分层存放。
 
-### 服务一览
+### 服务一览（dev 阶段）
 
-| 服务        | 镜像 / 技术栈                  | 主机端口 | 容器内端口 | 用途                              |
-| ----------- | ------------------------------ | -------- | ---------- | --------------------------------- |
-| `dev`       | node:22-alpine + pnpm          | **5173** | 5173       | Vue 前端（Vite dev）              |
-| `dev`       | 同上                           | **4000** | 4000       | backend API                       |
-| `dev`       | 同上                           | **9229** | 9229       | backend Node inspector            |
-| `hermes`    | **nousresearch/hermes-agent**  | **8642** | 8642       | AI Agent Gateway（上游开源镜像）  |
-| `postgres`  | postgres:16-alpine             | **5432** | 5432       | 主数据存储                        |
-| `ollama`    | ollama/ollama:latest           | **11434**| 11434      | 本地 LLM 推理                     |
-| `adminer`   | adminer:latest                 | **8080** | 8080       | 数据库管理 UI（开发期）            |
+| 服务         | 镜像 / 技术栈                   | 主机端口    | 容器内端口 | 用途                              |
+| ------------ | ------------------------------- | ----------- | ---------- | --------------------------------- |
+| `dev.frontend`  | node:22-alpine + Vite + Vue 3  | **5173**    | 5173       | 用户 web app（被试 / 研究者）     |
+| `dev.backend`   | node:22-alpine + Hono + TS     | **4000**    | 4000       | 用户业务 API（调 Hermes + 落库）  |
+| `dev.backend`   | 同上                            | **9229**    | 9229       | backend Node inspector            |
+| `admin-web`     | node:22-alpine + Vite + Vue 3（v0.1.1 规划） | **5174**    | 5174       | 运维 web app（暂未实现）          |
+| `admin-backend` | node:22-alpine + Node + TS（v0.1.1 规划）    | **5000**    | 5000       | 运维管理 API（直连 postgres）      |
+| `hermes`        | **nousresearch/hermes-agent**   | **8642**    | 8642       | AI Agent Gateway（上游开源镜像）  |
+| `postgres`      | postgres:16-alpine              | **5432**    | 5432       | 主数据存储（用户端 + 管理员端共用） |
+| `ollama`        | ollama/ollama:latest            | **11434**   | 11434      | 本地 LLM 推理                     |
+| `adminer`       | adminer:latest                  | **8080**    | 8080       | 数据库管理 UI（开发期）            |
 
 > dev 容器内 frontend + backend 通过 `localhost` 互访；dev ↔ hermes / postgres / ollama 走服务名。
 > 宿主机所有端口用 `localhost:<port>` 访问。
@@ -84,15 +105,25 @@ experiment-app/
 ├── pnpm-workspace.yaml     # 把 frontend + backend 串成 workspace
 ├── README.md               # ← 你正在看的文件
 ├── AGENTS.md               # AI Agent / 协作者规范
-├── frontend/               # Vue 3 前端代码（待填充）
-├── backend/                # Node.js 后端代码（待填充）
-└── .hermes/                # Hermes Agent 运行时数据持久化挂载点
-                            # （容器内 /opt/data 镜像到 ./，git 只跟踪 .gitkeep）
+├── frontend/               # 用户 web app — Vue 3 + Vite + TS
+│                            #   主要功能：调 Hermes Agent 完成任务
+├── backend/                # 用户业务 API — Hono + TS
+│                            #   主要功能：调 Hermes + 落库
+├── admin-web/              # 运维 web app — Vue 3 + Vite + TS（v0.1.1 规划）
+│                            #   主要功能：读 DB + 调管理 API
+├── admin-backend/          # 运维管理 API — Hono + TS（v0.1.1 规划）
+│                            #   主要功能：直连 postgres 提供 CRUD
+└── .hermes/                # Hermes Agent 运行时数据 + 项目级沉淀
+                             # 容器内 /opt/data bind mount 到 ./
+                             # git 白名单：skills/psych-experiment/、AGENTS.md、USER.md
+                             # git ignore：config.yaml、state.db、sessions/、...
 ```
 
-> **数据分层原则**：
-> - `/.hermes/` 是 Nous Research 镜像的数据目录，**不**进 git（容器数据），git 只跟踪 `.gitkeep` 占位
-> - 被试的 session、原始作答、AI 调用日志一律走 postgres（**不**进 hermes 容器，**不**进 `/.hermes/`），详见 `AGENTS.md`
+> **数据分层原则**（详见 `AGENTS.md`）：
+> - `frontend/` `backend/` `admin-web/` `admin-backend/` 是业务代码 → 进 git
+> - `/.hermes/skills/psych-experiment/` 等白名单路径是项目级 agent 沉淀 → 进 git
+> - `/.hermes/` 其他位置（config / state.db / sessions / 锁文件）是 Nous Research 镜像运行时数据 → **不**进 git
+> - 被试数据走 postgres（**不**进 hermes 容器，**不**进 `/.hermes/`）
 
 ---
 
@@ -305,12 +336,15 @@ curl http://localhost:8080/health
 
 ## 后续路线
 
-- [ ] 初始化 `frontend/` —— Vue 3 + Vite + TypeScript + Pinia + Vue Router
-- [ ] 初始化 `backend/` —— Node.js + TypeScript + Fastify/Express + Prisma/Drizzle
-- [ ] 给 hermes 加心理学实验相关 skills（`.hermes/skills/psych-experiment/`）
-- [ ] 给 hermes 加项目级人格定制（`.hermes/AGENTS.md` + `USER.md` 覆盖）
-- [ ] 设计数据库 schema（被试 / 实验 / 问卷 / 作答 / AI 对话日志）
-- [ ] 打通"前端 ↔ 后端 ↔ Hermes ↔ Ollama"端到端最小闭环
+- [ ] 初始化 `frontend/` —— Vue 3 + Vite + TypeScript + Pinia + Vue Router（**用户端**）
+- [ ] 初始化 `backend/` —— Node.js + TypeScript + Fastify/Hono + Prisma/Drizzle（**用户业务 API**）
+- [ ] 初始化 `admin-web/` —— Vue 3 + Vite + TS（**运维端**）—— 路由、表格、统计、监控
+- [ ] 初始化 `admin-backend/` —— Node.js + TS（**运维管理 API**）—— 直连 postgres
+- [ ] 给 hermes 加第一个项目级 skill：`/.hermes/skills/psych-experiment/`（白名单进 git）
+- [ ] 给 hermes 加项目级人格：`.hermes/AGENTS.md` + `USER.md` 覆盖（白名单进 git）
+- [ ] 设计数据库 schema（被试 / 实验 / 问卷 / 作答 / AI 对话日志 / 管理审计）
+- [ ] 打通"用户端 frontend → backend → Hermes → Ollama"端到端最小闭环
+- [ ] 打通"管理员端 admin-web → admin-backend → postgres"管理链路
 - [ ] 补 `docs/BACKUP.md`：被试数据 + hermes-data 双卷备份/恢复/归档
 
 ---

@@ -44,10 +44,20 @@ coverage/
 
 # ---- Hermes Agent runtime ----
 # .hermes/ 是 Nous Research Hermes Agent 的 bind mount 持久化点
-# 容器内 ~/.hermes 全部数据（config.yaml / state.db / kanban.db / skills/* / cron/ / 锁文件 等）
-# 全部不进 git；git 只跟踪 .hermes/.gitkeep 占位文件
+# + 项目级 agent 沉淀的存放地
+#
+# 默认：全量 ignore（容器运行时数据：config.yaml / state.db / kanban.db / skills/* / cron/ / 锁文件 等）
+# 白名单：项目级沉淀进 git（v0.1.1 引入）
+#   - skills/psych-experiment/  心理学实验相关 skill
+#   - AGENTS.md                  项目级 agent 行为规范（覆盖 Nous Research 默认）
+#   - USER.md                    项目级用户画像（覆盖 Nous Research 默认）
+#
+# 当前白名单路径下还没文件——是为未来项目级沉淀预留
 .hermes/*
 !.hermes/.gitkeep
+!.hermes/skills/psych-experiment/
+!.hermes/AGENTS.md
+!.hermes/USER.md
 
 # ---- Misc ----
 *.tmp

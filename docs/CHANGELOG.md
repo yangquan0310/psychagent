@@ -3,6 +3,56 @@
 > 记录项目层级的重大变更：架构、prompt 模板、模型选择、数据 schema、伦理边界、Agent 人格。
 > 跟 git commit 不同 —— CHANGELOG 面向"读历史的人"而不是"看 diff 的人"。
 
+## [v0.1.1] - 2026-06-08
+
+**架构意图锁定 —— 双 web app + `.hermes/` 白名单**（不改代码，先把方向钉住）。
+
+### 为什么改
+
+v0.1.0 走完"基于 Nous Research Hermes Agent 二次开发"后，重新看项目整体定位，发现两个关键事实需要在文档里钉死：
+
+1. **不只一个 web app**。项目有**两类用户**：
+   - **被试 / 研究者**（用户端）—— 通过 `frontend` 跟 Hermes Agent 互动
+   - **运维管理员**（管理员端）—— 需要独立 web app 读 DB、调管理 API，不能跟用户端混
+2. **`.hermes/` 不只是 Nous Research 镜像的运行时数据**。它同时是**项目级 agent 沉淀**的存放地——开发者会往这里写"工作流 skill / 项目人格 / 行为规范"，这些是**项目级资产**应该进 git，但容器运行时数据（state.db / config.yaml / 锁文件）不应该进。**走白名单策略**而不是全量 ignore。
+
+### 文档变更（无代码变更）
+
+- **`AGENTS.md`**：
+  - 项目定位补充："两个 web app + 一个开发应用 (.hermes)"
+  - 目录表加 `admin-web/` `admin-backend/` 两条 + 调整 `.hermes/` 描述
+  - 数据分层小节加 `.hermes/` git 白名单策略
+  - 容器互访红线：服务名清单加 `admin-web` / `admin-backend`
+- **`README.md`**：
+  - 项目介绍加"两个 web app"段落
+  - 架构图重画：用户端 + 管理员端 + Hermes 沉淀
+  - 服务表加 `admin-web:5174` / `admin-backend:5000` 两行
+  - 目录结构加 `admin-web/` `admin-backend/`
+  - 后续路线加 4 个 admin-* 启动项
+- **`.gitignore`**（微调）：
+  - 加 `!.hermes/skills/psych-experiment/` `!.hermes/AGENTS.md` `!.hermes/USER.md` 三个白名单规则
+  - 这些路径**当前还没文件**——是为未来项目级沉淀预留
+- **`docs/CHANGELOG.md`**：本段
+
+### 暂未实现（明确标记为"规划"）
+
+- `admin-web/` `admin-backend/` 目录**还没创建**
+- `compose.yaml` 里**还没加** admin-web / admin-backend 服务
+- `pnpm-workspace.yaml` 还只有 `frontend` `backend`——下一轮再加 `admin-web` `admin-backend`
+- dev 容器 concurrently 还是 2 进程——下一轮加 2 个变 4 进程
+
+这些**都在 v0.1.2+ 候选**，本版本不动。
+
+### 规划（v0.1.2+ 候选）
+
+- [ ] 起 `admin-web/` 骨架（Vue 3 + Vite + 路由 /admin/* + 表格 + 监控）
+- [ ] 起 `admin-backend/` 骨架（直连 postgres + 管理 API 鉴权）
+- [ ] 加 admin-web / admin-backend 到 `pnpm-workspace.yaml` 和 dev 容器 concurrently
+- [ ] 写一个项目级示例 skill（`.hermes/skills/psych-experiment/SKILL.md`），验证白名单能进 git
+- [ ] 写 `.hermes/AGENTS.md` 项目级行为规范
+
+---
+
 ## [v0.1.0] - 2026-06-08
 
 **架构重设计 —— 基于 Nous Research Hermes Agent 二次开发**（取代 v0.0.1 起的"自造 hermes"路线）。

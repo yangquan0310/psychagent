@@ -9,7 +9,12 @@
 
 ## 关于本项目
 
-心理学实验 / 问卷 AI Agent 平台。前端 Vue 3 + 后端 Node.js + **[Hermes Agent](https://github.com/NousResearch/hermes-agent)（Nous Research 开源镜像）** + PostgreSQL + Ollama 本地 LLM。
+心理学实验 / 问卷 AI Agent 平台。**两个 web app**：
+- **frontend**（Vue 3）—— 给被试 / 研究者用，主要调 Hermes Agent 完成各种任务
+- **admin-web**（Vue 3，v0.1.1 规划）—— 给运维管理员用，直接读 DB + 调管理 API
+
+后端 Node.js + **[Hermes Agent](https://github.com/NousResearch/hermes-agent)（Nous Research 开源镜像）** + PostgreSQL + Ollama 本地 LLM。`.hermes/` 是开发应用，用来沉淀工作流（项目级 skills / 人格 / 行为规范）。
+
 项目涉及**被试数据**与**研究伦理**，所有对数据流、采集方式、AI 行为的改动都需要谨慎。
 
 ---
@@ -37,10 +42,10 @@
 
 ### 3. 架构与集成
 
-- **不绕过 Hermes** 让后端直接调 Ollama —— 所有 LLM 调用必须经 Hermes Agent Gateway（`http://hermes:8642`）
-- 容器之间互访**必须**用服务名（`postgres` / `hermes` / `ollama` / `backend` / `frontend`），**禁止**用 `localhost` 或 `127.0.0.1`
-  - **例外（dev）**：v0.0.3 起 `frontend` / `backend` 合并到 `dev` 容器内单进程，容器内两个 dev 进程通过 `http://localhost:<port>` 互访是合规的（它们逻辑上就是同一进程的三个模块）
-  - **prod 仍走服务名**：`compose.prod.yaml` 里 frontend / backend 是独立容器，必须 `http://backend:4000`；hermes 在 prod 同样是独立容器，走 `http://hermes:8642`
+- **不绕过 Hermes** 让后端/admin-backend 直接调 Ollama —— 所有 LLM 调用必须经 Hermes Agent Gateway（`http://hermes:8642`）
+- 容器之间互访**必须**用服务名（`postgres` / `hermes` / `ollama` / `backend` / `frontend` / `admin-web` / `admin-backend`），**禁止**用 `localhost` 或 `127.0.0.1`
+  - **例外（dev）**：v0.0.3 起 `frontend` / `backend` 合并到 `dev` 容器内单进程，容器内 dev 进程通过 `http://localhost:<port>` 互访是合规的（它们逻辑上就是同一进程的三个模块）
+  - **prod 仍走服务名**：`compose.prod.yaml` 里各 web app / backend 是独立容器，必须 `http://backend:4000` / `http://admin-backend:5000` 等
 - 不手动修改命名卷里的内容（`postgres-data` / `ollama-data` / `hermes-data`）—— 那是持久化数据，手动改 = 数据损坏
 - 不在没有备份的情况下执行 `docker compose down -v`（`down -v` 会**永久删除所有卷数据**）
 
@@ -108,18 +113,29 @@
 
 | 类别         | 例子                              | 存储位置                                  | 进 git？ | 备份策略                  |
 | ------------ | --------------------------------- | ----------------------------------------- | -------- | ------------------------- |
-| **代码**     | 业务代码、配置、文档             | `frontend/` `backend/` `docs/` `compose*.yaml` `*.json` `*.md` | ✅       | git                       |
-| **Hermes Agent 运行时数据** | config / sessions / memories / skills / state.db / SOUL.md / 锁文件等 | `/.hermes/`（bind mount 到 `hermes` 容器 `/opt/data`） | ❌ | 单独加密备份（见 `docs/BACKUP.md`） |
+| **代码**     | 业务代码、配置、文档             | `frontend/` `backend/` `admin-web/` `admin-backend/` `docs/` `compose*.yaml` `*.json` `*.md` | ✅       | git                       |
+| **Hermes 项目级沉淀** | skills / AGENTS.md / USER.md / 心理学实验定制 prompts / hooks | `/.hermes/skills/psych-experiment/` 等**白名单子目录** | ✅（白名单） | git |
+| **Hermes Agent 运行时数据** | config / sessions / memories / state.db / kanban.db / 锁文件 / SOUL.md（容器自生成） / skills 内置 manifest | `/.hermes/` 其他位置（bind mount 到 `hermes` 容器 `/opt/data`） | ❌ | 单独加密备份（见 `docs/BACKUP.md`） |
 | **被试数据** | session 历史、原始作答、AI 调用日志 | postgres（建议单独 schema：`subject_data`） | ❌       | 单独加密备份（见 `docs/BACKUP.md`） |
 
+**`.hermes/` git 白名单规则**（在 `.gitignore` 里）：
+```gitignore
+.hermes/*                       # 全量忽略
+!.hermes/.gitkeep               # 钉住空目录
+!.hermes/skills/psych-experiment/   # 项目级 skills（v0.1.1 规划）
+!.hermes/AGENTS.md              # 项目级 agent 行为规范（v0.1.1 规划）
+!.hermes/USER.md                # 项目级用户画像（v0.1.1 规划）
+```
+
 > **判定标准（一句话）**：
-> - "**业务代码**" → 写 `frontend/` `backend/` `docs/`，进 git
-> - "**Hermes Agent 自己的状态**" → 写 `/.hermes/`，**不**进 git（容器运行时数据）
+> - "**业务代码**" → 写 `frontend/` `backend/` `admin-web/` `admin-backend/` `docs/`，进 git
+> - "**项目级 agent 沉淀**"（特定 skill / 项目人格 / 行为规范） → 写 `/.hermes/skills/psych-experiment/` 等白名单路径，进 git
+> - "**Hermes Agent 自己的状态**" → 写 `/.hermes/` 其他位置，**不**进 git（容器运行时数据）
 > - "**被试留下的痕迹**" → 写 postgres，**绝不**进 `/.hermes/`（防止被试数据污染 hermes 容器数据）
 >
 > 后两条一旦混淆，被试数据进了 hermes 卷备份会跟 Agent 状态搅在一起，迁移 / 恢复时容易出问题 —— 这是研究伦理事故，不是技术 bug。
 
-> ⚠️ **v0.1.0 重大变更**：v0.0.1 ~ v0.0.3 期间本节描述"自造 hermes 资产进 git"，是当时**自造 agent**路线的写法。v0.1.0 切换到 **Nous Research 开源镜像**后，`.hermes/` 改为**容器运行时数据挂载点**，不再有"核心资产进 git"的逻辑。**项目级的人设 / skill 定制** 仍可以放 `.hermes/` 下，但需要明确加进 git（用 `!.hermes/AGENTS.md` 这种白名单规则）—— 当前项目**没有任何项目级定制**，`.gitignore` 全量忽略。
+> ⚠️ **v0.1.1 变更**：明确 `/.hermes/` 走**白名单策略**——项目级沉淀（skills/AGENTS.md/USER.md）进 git，容器运行时数据不进 git。当前项目**还没有任何项目级沉淀**，白名单规则已就位但未实际启用文件。
 
 ### 文档与协作
 
@@ -203,13 +219,15 @@
 | `pnpm-workspace.yaml` | pnpm workspace 配置，串 frontend + backend | 所有人 |
 | `README.md`       | 项目介绍、架构、命令、端口            | 所有人           |
 | `AGENTS.md`       | 本文件 —— 规则文档                    | 所有人           |
-| `frontend/`        | Vue 3 前端代码（含 Dockerfile + nginx.conf）      | 前端 / 全栈      |
-| `backend/`         | Node.js 后端 API（含 Dockerfile）                  | 后端 / 全栈      |
-| `.hermes/`         | Hermes Agent 运行时数据持久化挂载点（git 只跟踪 `.gitkeep`，容器数据走 bind mount 到 `/opt/data`） | 全栈             |
+| `frontend/`        | **用户** web app（被试 / 研究者用，Vue 3）—— 主要调 Hermes Agent 完成任务 | 前端 / 全栈 |
+| `backend/`         | **用户**业务 API —— 调 Hermes + 落库到 postgres | 后端 / 全栈 |
+| `admin-web/`       | **运维管理员** web app（v0.1.1 规划，Vue 3）—— 读 DB + 调管理 API | 前端 / 全栈 |
+| `admin-backend/`   | **运维管理** API（v0.1.1 规划，Node.js）—— 直连 postgres 提供 CRUD / 配置 / 监控 | 后端 / 运维 |
+| `.hermes/`         | Hermes Agent 运行时数据 + 项目级沉淀（git 白名单见下文，容器数据走 bind mount 到 `/opt/data`） | 全栈 |
 | `db/`              | SQL 初始化脚本、迁移                              | 后端             |
 | `docs/`            | 设计文档、CHANGELOG、协议、备份策略、部署文档     | 研究者 / 全员    |
 | postgres 容器      | 被试 session、原始作答、AI 调用日志（**不进 git**）| 后端             |
-| `hermes` 容器      | Hermes Agent 内部状态（**不进 git**）            | AI 工程师        |
+| `hermes` 容器      | Hermes Agent 内部状态（**大部分不**进 git）      | AI 工程师        |
 
 ---
 
