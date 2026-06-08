@@ -1,0 +1,15 @@
+# =============================================================
+# pnpm workspace — 把 frontend / backend / .hermes 三个子包
+# 串成 monorepo，让 dev 容器一个 pnpm install 装完所有依赖。
+# =============================================================
+# 好处：
+#   - 一个容器、一次 install、一次 store，dev 启动快
+#   - 子包之间可以互相引用 (@experiment-app/shared 这种)
+#   - 业务代码不写 .hermes / backend / frontend 自己的 package.json
+#     也能装自己的依赖
+# =============================================================
+
+packages:
+  - 'frontend'
+  - 'backend'
+  - '.hermes'

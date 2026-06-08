@@ -3,6 +3,63 @@
 > 记录项目层级的重大变更：架构、prompt 模板、模型选择、数据 schema、伦理边界、Agent 人格。
 > 跟 git commit 不同 —— CHANGELOG 面向"读历史的人"而不是"看 diff 的人"。
 
+## [v0.0.3] - 2026-06-08
+
+dev 容器合并 —— `frontend` / `backend` / `hermes` 三个 node 服务合成一个 `psych-dev` 容器跑。
+
+### 为什么改
+
+v0.0.1 / v0.0.2 时三个 node 服务各占一个 `node:22-alpine` 容器，**都用 pnpm、都是同一套 corepack 启动流程**，
+分开既浪费资源又拖慢启动。**生产仍保留三个独立容器**（故障隔离、横向扩展、镜像独立发布是硬需求），
+但 dev 阶段合并是合理的开发体验优化。
+
+### 新增
+- **`package.json`**（monorepo 根）：用 `concurrently` 并行跑三个 dev 进程，提供 `pnpm dev` / `dev:frontend` / `dev:backend` / `dev:hermes` / `typecheck` / `lint` / `test` 等脚本
+- **`pnpm-workspace.yaml`**：把 `frontend` / `backend` / `.hermes` 三个子包串成 workspace
+- **dev 容器端口扩展**：多一个 `9230`（hermes Node inspector），backend 的 `9229` 保留
+- **dev 容器 inspector 端口拆分**：`9229` (backend) / `9230` (hermes)，独立 attach
+
+### 变更
+- **`compose.yaml`**：3 个 node 服务 → 1 个 `dev` 服务
+  - 单一 `node:22-alpine` 容器，3 个 dev 进程用 `concurrently` 并行
+  - 三个子包通过 bind mount 挂到 `/workspace/{frontend,backend,.hermes}`
+  - 共享 `pnpm-store` 命名卷（装一次依赖，三处用）
+  - 根 `package.json` / `pnpm-workspace.yaml` 也挂进去（ro）
+  - 环境变量 `*_URL` 改用 `localhost`（同容器内进程互访）
+- **`compose.prod.yaml`**：顶部注释补充"prod 仍 3 独立容器"说明
+- **`AGENTS.md`**：
+  - 目录表加 `package.json` / `pnpm-workspace.yaml` / `compose.prod.yaml` 三行
+  - 容器互访红线加例外说明（dev 同容器内 `localhost` 合规，prod 仍走服务名）
+  - "Docker 化资产"对比表新增 "node 容器数" 和 "进程间互访" 两行
+- **`README.md`**：
+  - 架构图重画（`psych-dev` 容器框出三个 dev 进程）
+  - 服务一览表把 frontend/backend/hermes 三行合并为 `dev` 服务 + 4 个端口
+  - 目录结构加 `package.json` / `pnpm-workspace.yaml` / `compose.prod.yaml`
+  - 快速开始 / 常用命令 / 前后端联调 / Hermes 章节的容器名引用全改为 `localhost`
+  - 常用命令加 `pnpm --filter <pkg>` 例子
+
+### 容器互访约定（关键）
+| 环境 | 进程在哪                  | 互访方式                      |
+| ---- | ------------------------- | ----------------------------- |
+| dev  | 同一 `psych-dev` 容器内   | `http://localhost:<port>`     |
+| dev  | 跨容器（dev ↔ postgres/ollama）| 服务名 `http://postgres:5432` |
+| prod | 不同容器                  | 服务名 `http://backend:4000`  |
+
+### 已知限制
+- `package.json` 假设了 `concurrently@^9.0.1` / `pnpm@9.0.0` / `node>=22`，dev 容器首次启动会装这些
+- 三个子包 `package.json` 尚未填充（v0.0.1 的已知限制延续），`pnpm dev` 会在 `pnpm install` 阶段失败直到子包补齐
+- 没有为 dev 容器配置 `HEALTHCHECK`（dev 阶段不需要；进程可观测靠日志）
+
+### 规划（v0.1.0 候选）
+- [ ] 初始化 `frontend/`（`pnpm create vite` + Vue 3 + TS + Pinia + Router）
+- [ ] 初始化 `backend/`（Node + TS + Fastify + Drizzle）
+- [ ] 初始化 `.hermes/src/`（Agent runtime 骨架）
+- [ ] 补 `.vscode/launch.json` 模板，attach 到 `9229` / `9230`
+- [ ] 配 CI：typecheck / lint / test + 三个 Dockerfile build
+- [ ] 补 `docs/BACKUP.md` / `docs/PROTOCOLS.md` / `docs/ETHICS.md`
+
+---
+
 ## [v0.0.2] - 2026-06-07
 
 应用 docker 化 —— dev 阶段结束、可以打包生产镜像。

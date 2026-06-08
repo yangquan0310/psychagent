@@ -1,0 +1,23 @@
+{
+  "name": "experiment-app",
+  "version": "0.0.3",
+  "private": true,
+  "description": "心理学实验/问卷 AI Agent 平台 — monorepo 根",
+  "packageManager": "pnpm@9.0.0",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "dev": "concurrently -n frontend,backend,hermes -c blue,green,magenta \"pnpm --filter frontend dev\" \"pnpm --filter backend dev\" \"pnpm --filter hermes dev\"",
+    "dev:frontend": "pnpm --filter frontend dev",
+    "dev:backend": "pnpm --filter backend dev",
+    "dev:hermes": "pnpm --filter hermes dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "pnpm -r lint",
+    "test": "pnpm -r test"
+  },
+  "devDependencies": {
+    "concurrently": "^9.0.1"
+  }
+}

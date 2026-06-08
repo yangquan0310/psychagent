@@ -38,6 +38,8 @@
 
 - **不绕过 Hermes** 让后端直接调 Ollama —— 所有 LLM 调用必须经 `http://hermes:7777`
 - 容器之间互访**必须**用服务名（`postgres` / `hermes` / `ollama` / `backend` / `frontend`），**禁止**用 `localhost` 或 `127.0.0.1`
+  - **例外（dev）**：v0.0.3 起 `frontend` / `backend` / `hermes` 合并到 `dev` 容器内单进程，容器内三个 dev 进程通过 `http://localhost:<port>` 互访是合规的，因为它们逻辑上就是同一进程的三个模块
+  - **prod 仍走服务名**：`compose.prod.yaml` 里三个服务是独立容器，必须 `http://backend:4000` / `http://hermes:7777`
 - 不手动修改命名卷里的内容（`postgres-data` / `ollama-data` / `hermes-data`）—— 那是持久化数据，手动改 = 数据损坏
 - 不在没有备份的情况下执行 `docker compose down -v`（`down -v` 会**永久删除所有卷数据**）
 
@@ -190,8 +192,11 @@
 
 | 目录 / 文件       | 内容                                  | 谁负责改动       |
 | ----------------- | ------------------------------------- | ---------------- |
-| `compose.yaml`    | Docker Compose 服务编排               | 所有人（PR 必填）|
+| `compose.yaml`    | Docker Compose 服务编排（dev：单 dev 容器跑 3 个 node 进程） | 所有人（PR 必填）|
+| `compose.prod.yaml` | 生产环境独立编排（3 个 node 服务各自独立容器） | 全栈 / 运维 |
 | `.env`            | 环境变量（DB 凭据等）                 | 所有人（不进库） |
+| `package.json`    | monorepo 根 —— dev 容器从这里启动 concurrently | 所有人 |
+| `pnpm-workspace.yaml` | pnpm workspace 配置，串 frontend / backend / .hermes | 所有人 |
 | `README.md`       | 项目介绍、架构、命令、端口            | 所有人           |
 | `AGENTS.md`       | 本文件 —— 规则文档                    | 所有人           |
 | `frontend/`        | Vue 3 前端代码（含 Dockerfile + nginx.conf）      | 前端 / 全栈      |
@@ -237,7 +242,9 @@
 | 镜像         | 官方基础镜像             | 自己 Dockerfile build          |
 | 源码         | bind mount               | bake-in 镜像                   |
 | 进程用户     | root                     | non-root (`1001:1001`)        |
-| 调试端口     | 全开（9229 等）          | 全关                          |
+| node 容器数  | **1 个**（dev 容器跑 3 个 dev 进程，共享 pnpm store） | **3 个**独立容器（隔离部署） |
+| 进程间互访   | `http://localhost:<port>` | 服务名 `http://backend:4000` |
+| 调试端口     | 全开（9229/9230）        | 全关                          |
 | 端口暴露     | 全开                     | 仅 frontend 8080              |
 | adminer      | 有                       | 无                            |
 | restart      | `unless-stopped`         | `always`                      |

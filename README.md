@@ -20,39 +20,52 @@
 ## 架构
 
 ```
-┌─────────────┐     HTTP      ┌─────────────┐     HTTP      ┌─────────────┐
-│  Frontend   │ ────────────▶ │   Backend   │ ────────────▶│   Hermes    │
-│  Vue 3      │               │  Node.js    │              │  AI Agent   │
-│  Vite 5173  │ ◀──────────── │  API 4000   │ ◀────────────│  Runtime    │
-└─────────────┘     JSON      └─────────────┘              └──────┬──────┘
-                                                                   │
-                                       ┌───────────────────────────┼───────────────────────────┐
-                                       ▼                           ▼                           ▼
-                                ┌─────────────┐             ┌─────────────┐             ┌─────────────┐
-                                │  PostgreSQL │             │   Ollama    │             │   Ollama    │
-                                │     5432    │             │   11434     │             │   models    │
-                                └──────┬──────┘             └─────────────┘             └─────────────┘
-                                       ▲
-                                       │
-                                ┌─────────────┐
-                                │   Adminer   │  (开发期 DB UI)
-                                │     8080    │
-                                └─────────────┘
+                         ┌──────────────────────────────────────────┐
+                         │             psych-dev 容器              │
+                         │  (node:22-alpine + pnpm workspace)       │
+                         │                                          │
+                         │  ┌─────────┐  ┌─────────┐  ┌─────────┐  │
+                         │  │frontend │  │ backend │  │ hermes  │  │
+                         │  │ Vite    │  │ Node    │  │ Agent   │  │
+                         │  │ :5173   │  │ :4000   │  │ :7777   │  │
+                         │  └────┬────┘  └────┬────┘  └────┬────┘  │
+                         │       │ localhost  │ localhost  │        │
+                         │       └─────►──────┴──────◄─────┘        │
+                         └─────────────────┬────────────────────────┘
+                                           │ service name
+              ┌────────────────────────────┼────────────────────────────┐
+              ▼                            ▼                            ▼
+       ┌─────────────┐              ┌─────────────┐             ┌─────────────┐
+       │  PostgreSQL │              │   Ollama    │             │   Ollama    │
+       │   :5432     │              │   :11434    │             │   models    │
+       └──────┬──────┘              └─────────────┘             └─────────────┘
+              ▲
+              │
+       ┌─────────────┐
+       │   Adminer   │  (开发期 DB UI)
+       │   :8080     │
+       └─────────────┘
 ```
+
+> dev 阶段（v0.0.3+）把 `frontend` / `backend` / `hermes` 合并到一个 `psych-dev` 容器内并行跑（用 concurrently）。
+> 三个 dev 进程在容器内通过 `http://localhost:<port>` 互访。生产仍走 `compose.prod.yaml` 的 3 个独立容器，
+> 互访用服务名（`http://backend:4000` 等）。
 
 ### 服务一览
 
-| 服务        | 技术栈               | 主机端口   | 容器内端口 | 用途                              |
-| ----------- | -------------------- | ---------- | ---------- | --------------------------------- |
-| `frontend`  | Vue 3 + Vite + pnpm  | **5173**   | 5173       | 被试 / 研究者 Web 界面             |
-| `backend`   | Node.js 22 + pnpm    | **4000**   | 4000       | REST API：用户、实验、问卷业务逻辑 |
-| `backend`   | Node inspector       | **9229**   | 9229       | VSCode / Chrome 调试后端           |
-| `hermes`    | Node.js 22 + pnpm    | **7777**   | 7777       | AI Agent runtime（工具 / 记忆）    |
-| `postgres`  | PostgreSQL 16        | **5432**   | 5432       | 主数据存储                        |
-| `ollama`    | Ollama (latest)      | **11434**  | 11434      | 本地 LLM 推理                     |
-| `adminer`   | Adminer              | **8080**   | 8080       | 数据库管理 UI（开发期）            |
+| 服务        | 技术栈               | 主机端口        | 容器内端口 | 用途                                |
+| ----------- | -------------------- | --------------- | ---------- | ----------------------------------- |
+| `dev`       | node:22-alpine + pnpm workspace | **5173** | 5173       | Vue 前端（容器内 Vite dev server）  |
+| `dev`       | 同上                 | **4000**        | 4000       | backend Node API                    |
+| `dev`       | 同上                 | **9229**        | 9229       | backend Node inspector              |
+| `dev`       | 同上                 | **9230**        | 9230       | hermes Node inspector               |
+| `dev`       | 同上                 | **7777**        | 7777       | Hermes Agent runtime                |
+| `postgres`  | PostgreSQL 16        | **5432**        | 5432       | 主数据存储                          |
+| `ollama`    | Ollama (latest)      | **11434**       | 11434      | 本地 LLM 推理                       |
+| `adminer`   | Adminer              | **8080**        | 8080       | 数据库管理 UI（开发期）              |
 
-> 所有服务跑在同一个 `psych-net` bridge 网络。**容器之间用服务名互访**（如 `postgres:5432`、`hermes:7777`），宿主机用 `localhost:<port>` 访问。
+> dev 容器内三个 dev 进程通过 `localhost` 互访；dev 容器 ↔ postgres/ollama/adminer 走服务名。
+> 宿主机的所有端口用 `localhost:<port>` 访问。
 
 ---
 
@@ -60,10 +73,13 @@
 
 ```
 experiment-app/
-├── compose.yaml            # Docker Compose 主配置
+├── compose.yaml            # Docker Compose 主配置（dev：1 dev 容器 + 3 基础设施容器）
+├── compose.prod.yaml       # 生产编排（3 独立 node 容器 + 3 基础设施容器）
 ├── .env                    # 环境变量（DB 凭据等）
+├── package.json            # monorepo 根 —— dev 容器从这里启动 concurrently
+├── pnpm-workspace.yaml     # 把 frontend / backend / .hermes 串成 workspace
 ├── README.md               # ← 你正在看的文件
-├── AGENTS.md               # AI Agent / 协作者规范（待补充）
+├── AGENTS.md               # AI Agent / 协作者规范
 ├── frontend/               # Vue 3 前端代码（待填充）
 ├── backend/                # Node.js 后端代码（待填充）
 └── .hermes/                # AI Agent 核心环境（声明 + 能力 + 资产都在这里）
@@ -138,17 +154,18 @@ experiment-app/
 # 启动所有服务
 docker compose up -d
 
-# 看日志
-docker compose logs -f
+# 看日志（dev 容器内三个 dev 进程用前缀区分：frontend / backend / hermes）
+docker compose logs -f dev
 
-# 单独看某个服务
-docker compose logs -f backend
+# 单独看某个 dev 进程（用 grep）
+docker compose logs -f dev 2>&1 | Select-String "frontend"
 ```
 
 首次启动会自动：
 
 - 拉取 `node:22-alpine` / `postgres:16-alpine` / `ollama` / `adminer` 镜像
-- corepack 启用 pnpm，给 frontend / backend / hermes 安装依赖
+- corepack 启用 pnpm，给 frontend / backend / hermes 三个子包**一次性**安装依赖（共享 pnpm store）
+- concurrently 同时启动三个 dev 进程
 - 启动 Postgres，按 `.env` 创建库与用户
 
 ### 3. 拉取 LLM 模型
@@ -219,7 +236,8 @@ docker compose exec ollama ollama list
 - **memory/** — 长期记忆 / Agent 自身沉淀
 - **cache/** — embedding / 推导中间结果
 
-后端通过 `HERMES_URL=http://hermes:7777` 调用 Hermes。**业务后端不直接拼 prompt**，所有 LLM 相关的事都丢给 Hermes，职责清晰。
+后端通过 `HERMES_URL` 调用 Hermes（dev 用 `http://localhost:7777`，prod 用 `http://hermes:7777`）。
+**业务后端不直接拼 prompt**，所有 LLM 相关的事都丢给 Hermes，职责清晰。
 
 ### Database
 
@@ -227,7 +245,7 @@ docker compose exec ollama ollama list
 
 ### 前后端联调
 
-前端通过 `VITE_API_BASE_URL` 访问后端。如遇 CORS 报错，让后端在 dev 模式下放行 `http://localhost:5173` 即可。
+前端通过 `VITE_API_BASE_URL` 访问后端。**dev 容器内**用 `http://localhost:4000`（同容器），**生产环境**用 `http://backend:4000`（独立容器走服务名）。如遇 CORS 报错，让后端在 dev 模式下放行 `http://localhost:5173` 即可。
 
 ---
 
@@ -238,15 +256,22 @@ docker compose exec ollama ollama list
 docker compose up -d
 docker compose down
 
-# 重建某个服务（依赖变了 / 代码 init）
-docker compose build --no-cache backend
+# 重建某个服务（dev 镜像本身就是 node:22-alpine，没有 build 步骤）
+# 改完代码直接在容器内重启 dev 进程，或 `docker compose restart dev`
+docker compose restart dev
 
-# 进入容器
-docker compose exec backend sh
+# 进入 dev 容器（同容器内可以同时看到三个子包）
+docker compose exec dev sh
+
+# 在 dev 容器内跑单包命令
+docker compose exec dev pnpm --filter backend typecheck
+docker compose exec dev pnpm --filter frontend build
+
+# 进入基础设施容器
 docker compose exec postgres psql -U $POSTGRES_USER -d $POSTGRES_DB
 docker compose exec ollama ollama list
 
-# 清理所有数据（慎重，会丢库）
+# 清理所有数据（慎重，会丢库 + pnpm store 缓存）
 docker compose down -v
 ```
 

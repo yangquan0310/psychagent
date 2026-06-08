@@ -1,10 +1,11 @@
 # =============================================================
 # 心理学实验/问卷 AI Agent 平台 — 开发环境
 # =============================================================
-# 端口速查：
+# 端口速查（dev 容器内 localhost）:
 #   🟡 5173   - Vue 3 前端（Vite dev）
 #   🟡 4000   - Node.js 后端 API
-#   🟡 9229   - Node.js inspector（VSCode/Chrome 调试后端）
+#   🟡 9229   - backend Node inspector（VSCode/Chrome 调试）
+#   🟡 9230   - hermes Node inspector
 #   🟡 7777   - Hermes AI Agent runtime
 #   🟡 5432   - PostgreSQL
 #   🟡 11434  - Ollama LLM
@@ -14,9 +15,17 @@
 #   .
 #   ├── compose.yaml
 #   ├── .env
-#   ├── frontend/               ← Vue 3 + Vite（待填充）
-#   ├── backend/                ← Node.js API（待填充）
-#   └── .hermes/                ← AI Agent 核心环境（code + memory + cache 都在这里）
+#   ├── package.json              ← monorepo 根（dev 容器从这里启动）
+#   ├── pnpm-workspace.yaml
+#   ├── frontend/                 ← Vue 3 + Vite（待填充）
+#   ├── backend/                  ← Node.js API（待填充）
+#   └── .hermes/                  ← AI Agent 核心环境（待填充）
+# =============================================================
+#
+# ⚠️  Node 服务合并说明（v0.0.3）：
+#   frontend / backend / hermes 都是 node:22-alpine，共享同一 dev 容器，
+#   三个 dev 进程并行（concurrently）。少拉镜像、共享 pnpm store、
+#   启动更快、依赖装一次。生产仍走 compose.prod.yaml 的独立 3 容器。
 # =============================================================
 
 x-logging: &default-logging
@@ -28,116 +37,47 @@ x-logging: &default-logging
 services:
 
   # ===========================================================
-  # 1. 前端 — Vue 3 + Vite
-  #    🟡 5173
+  # 1. dev — monorepo 统一开发容器
+  #    跑 frontend (Vite) + backend (Node) + hermes (Agent) 三个 dev 进程
+  #    🟡 5173 / 4000 / 9229 / 9230 / 7777
   # ===========================================================
-  frontend:
+  dev:
     image: node:22-alpine
-    container_name: psych-frontend
+    container_name: psych-dev
     restart: unless-stopped
     ports:
       - "5173:5173"                # 🟡 Vite dev server
-    working_dir: /app
+      - "4000:4000"                # 🟡 backend API
+      - "7777:7777"                # 🟡 Hermes Agent runtime
+      - "9229:9229"                # 🟡 backend Node inspector
+      - "9230:9230"                # 🟡 hermes Node inspector
+    working_dir: /workspace
     volumes:
-      # 源码挂载 → 改代码即热重载
-      - ./frontend:/app
-      # node_modules 走命名卷 → 避免主机平台与容器平台不兼容
-      - frontend-node-modules:/app/node_modules
-      - pnpm-store:/root/.local/share/pnpm/store
+      # monorepo 三个子包统一挂载 → 改代码即热重载
+      - ./frontend:/workspace/frontend
+      - ./backend:/workspace/backend
+      - ./.hermes:/workspace/.hermes
+      # 共享 pnpm store → 三个子包的依赖只装一次
+      - pnpm-store:/workspace/.pnpm-store
+      # 根 package.json + workspace 配置
+      - ./package.json:/workspace/package.json:ro
+      - ./pnpm-workspace.yaml:/workspace/pnpm-workspace.yaml:ro
     environment:
       - NODE_ENV=development
-      # 容器内通过服务名访问后端和 Hermes
-      - VITE_API_BASE_URL=http://backend:4000
-      - VITE_HERMES_URL=http://hermes:7777
-      # Vite 允许外部访问
+      - PNPM_HOME=/workspace/.pnpm-store
+      # 三个 dev 进程在容器内通过 localhost 互访
+      - VITE_API_BASE_URL=http://localhost:4000
+      - VITE_HERMES_URL=http://localhost:7777
+      - DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      - OLLAMA_BASE_URL=http://ollama:11434
+      - HERMES_URL=http://localhost:7777
+      - HERMES_PORT=7777
+      - HERMES_HOST=0.0.0.0
       - HOST=0.0.0.0
     command: >
       sh -c "
         corepack enable &&
-        (test -d node_modules || pnpm install) &&
-        pnpm dev
-      "
-    depends_on:
-      - backend
-      - hermes
-    logging: *default-logging
-    networks:
-      - psych-net
-
-  # ===========================================================
-  # 2. 后端 — Node.js API
-  #    🟡 4000 + 9229 (Node inspector)
-  # ===========================================================
-  backend:
-    image: node:22-alpine
-    container_name: psych-backend
-    restart: unless-stopped
-    ports:
-      - "4000:4000"                # 🟡 API server
-      - "9229:9229"                # Node inspector（VSCode/Chrome 调试用）
-    working_dir: /app
-    volumes:
-      - ./backend:/app
-      - backend-node-modules:/app/node_modules
-      - pnpm-store:/root/.local/share/pnpm/store
-    environment:
-      - NODE_ENV=development
-      - NODE_OPTIONS=--inspect=0.0.0.0:9229
-      # 业务侧连接
-      - DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
-      - OLLAMA_BASE_URL=http://ollama:11434
-      # 业务后端把 AI 相关的事情都委托给 Hermes
-      - HERMES_URL=http://hermes:7777
-    command: >
-      sh -c "
-        corepack enable &&
-        (test -d node_modules || pnpm install) &&
-        pnpm dev
-      "
-    depends_on:
-      postgres:
-        condition: service_healthy
-      ollama:
-        condition: service_started
-      hermes:
-        condition: service_started
-    logging: *default-logging
-    networks:
-      - psych-net
-
-  # ===========================================================
-  # 3. Hermes — AI Agent 核心运行环境
-  #    🟡 7777
-  #    独立容器，承载 prompt 模板、工具注册、对话记忆、推理循环。
-  #    业务后端通过 HTTP/RPC 调用，前端如需直接对话可经后端代理。
-  #    ⚠️  memory/ 与 cache/ 是核心资产，挂在 bind mount（./.hermes）下，进 git。
-  #        被试 session 数据走 postgres，**不要** 写进 ./.hermes/。
-  # ===========================================================
-  hermes:
-    image: node:22-alpine
-    container_name: psych-hermes
-    restart: unless-stopped
-    ports:
-      - "7777:7777"                # 🟡 Agent runtime HTTP/RPC
-    working_dir: /hermes
-    volumes:
-      # code + memory + cache 全部走 bind mount，跟代码同进退
-      - ./.hermes:/hermes
-      # 依赖隔离在命名卷（避免主机平台兼容问题）
-      - hermes-node-modules:/hermes/node_modules
-      # pnpm 缓存跨服务共享
-      - pnpm-store:/root/.local/share/pnpm/store
-    environment:
-      - NODE_ENV=development
-      - HERMES_PORT=7777
-      - HERMES_HOST=0.0.0.0
-      # Agent 需要直接访问 DB / LLM
-      - DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
-      - OLLAMA_BASE_URL=http://ollama:11434
-    command: >
-      sh -c "
-        corepack enable &&
-        (test -d node_modules || pnpm install) &&
+        (test -d .pnpm-store/v3 || pnpm install) &&
         pnpm dev
       "
     depends_on:
@@ -150,7 +90,7 @@ services:
       - psych-net
 
   # ===========================================================
-  # 4. PostgreSQL — 数据库
+  # 2. PostgreSQL — 数据库
   #    🟡 5432
   # ===========================================================
   postgres:
@@ -177,7 +117,7 @@ services:
       - psych-net
 
   # ===========================================================
-  # 5. Ollama — 本地 LLM 推理
+  # 3. Ollama — 本地 LLM 推理
   #    🟡 11434
   # ===========================================================
   ollama:
@@ -204,7 +144,7 @@ services:
       - psych-net
 
   # ===========================================================
-  # 6. Adminer — 数据库管理 UI（开发期好用，可选）
+  # 4. Adminer — 数据库管理 UI（开发期好用，可选）
   #    🟡 8080
   # ===========================================================
   adminer:
@@ -233,7 +173,4 @@ networks:
 volumes:
   postgres-data:
   ollama-data:
-  frontend-node-modules:
-  backend-node-modules:
-  hermes-node-modules:
-  pnpm-store:
+  pnpm-store:                      # 三个 node 子包共享 pnpm store
