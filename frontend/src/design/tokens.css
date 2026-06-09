@@ -1,0 +1,108 @@
+/* ============================================================
+ * design tokens —— 单一事实来源
+ * 深色科技风（暗色 + 渐变），pure CSS
+ * 所有组件、视图统一从这里取 var(--xxx)
+ * ============================================================ */
+:root {
+  /* ---- 背景层级（深 → 浅）---- */
+  --bg-0: #06080d;          /* page */
+  --bg-1: #0c1119;          /* surface */
+  --bg-2: #131a25;          /* raised */
+  --bg-3: #1a2333;          /* hover / selected */
+  --bg-glass: rgba(20, 28, 44, 0.55);
+
+  /* ---- 描边 ---- */
+  --border-1: rgba(255, 255, 255, 0.06);
+  --border-2: rgba(255, 255, 255, 0.10);
+  --border-3: rgba(255, 255, 255, 0.18);
+
+  /* ---- 主色 + 渐变 ---- */
+  --accent-1: #6366f1;      /* indigo-500 */
+  --accent-2: #8b5cf6;      /* violet-500 */
+  --accent-3: #22d3ee;      /* cyan-400 */
+  --accent-grad: linear-gradient(135deg, #6366f1 0%, #8b5cf6 50%, #22d3ee 100%);
+  --accent-grad-soft: linear-gradient(135deg, rgba(99,102,241,0.18), rgba(34,211,238,0.10));
+
+  /* ---- 状态 ---- */
+  --success: #22c55e;
+  --warning: #f59e0b;
+  --danger: #ef4444;
+  --info: #3b82f6;
+  --draft: #94a3b8;
+  --published: #22c55e;
+  --archived: #f59e0b;
+
+  /* ---- 文本 ---- */
+  --text-1: #e6edf7;        /* primary */
+  --text-2: #a0aec0;        /* secondary */
+  --text-3: #6b7585;        /* muted / placeholder */
+  --text-inverse: #0c1119;
+
+  /* ---- 字体 ---- */
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", "Menlo", "Consolas", monospace;
+
+  /* ---- 字号 ---- */
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-md: 14px;
+  --fs-lg: 16px;
+  --fs-xl: 20px;
+  --fs-2xl: 26px;
+  --fs-3xl: 32px;
+
+  /* ---- 字重 ---- */
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+  --fw-bold: 700;
+
+  /* ---- 行高 ---- */
+  --lh-tight: 1.2;
+  --lh-snug: 1.4;
+  --lh-normal: 1.6;
+
+  /* ---- 间距（4px 步进）---- */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+  --space-20: 80px;
+
+  /* ---- 圆角 ---- */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 20px;
+  --radius-full: 999px;
+
+  /* ---- 阴影 ---- */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.30);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.40);
+  --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.50);
+  --shadow-glow: 0 0 24px rgba(99, 102, 241, 0.35);
+
+  /* ---- 缓动 ---- */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --duration-fast: 120ms;
+  --duration-base: 200ms;
+  --duration-slow: 360ms;
+
+  /* ---- 网格点阵底纹 ---- */
+  --grid-dot: radial-gradient(circle, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
+  --grid-dot-size: 24px 24px;
+
+  /* ---- 层级 ---- */
+  --z-base: 1;
+  --z-sticky: 100;
+  --z-modal: 1000;
+  --z-toast: 2000;
+}
