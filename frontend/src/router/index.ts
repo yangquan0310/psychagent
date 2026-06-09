@@ -119,7 +119,7 @@ router.beforeEach(async (to: RouteLocationNormalized) => {
 })
 
 router.afterEach((to) => {
-  const baseTitle = 'PsychAgent'
+  const baseTitle = '心理学实验平台'
   const t = (to.meta?.title as string | undefined) ?? ''
   document.title = t ? `${t} · ${baseTitle}` : baseTitle
 })
