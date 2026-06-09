@@ -66,6 +66,7 @@ node_modules/        # 已有，但显式列出以明示
 !.hermes/skills/psych-experiment/
 !.hermes/AGENTS.md
 !.hermes/USER.md
+!.hermes/memories/
 
 # ---- Misc ----
 *.tmp
