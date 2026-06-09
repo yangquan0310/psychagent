@@ -98,11 +98,11 @@ function jsPsychResolve() {
     },
     load(id: string) {
       if (id === '\0virtual:jspsych-umd') {
-        return `export default ${JSON.stringify(fs.readFileSync(umdPath, 'utf-8'))}`
+        return `export default ${JSON.stringify(readJsWithoutSourcemap(umdPath))}`
       }
       if (id === '\0virtual:jspsych-survey-likert-umd') {
         return `export default ${JSON.stringify(
-          fs.readFileSync(surveyUmdPath, 'utf-8'),
+          readJsWithoutSourcemap(surveyUmdPath),
         )}`
       }
       if (id === '\0virtual:jspsych-css') {
@@ -113,6 +113,32 @@ function jsPsychResolve() {
       return null
     },
   }
+}
+
+/**
+ * 读 JS 文件并 strip 末尾的 `//# sourceMappingURL=...` 注释。
+ *
+ * 原因：sandbox iframe 的 CSP 是 `connect-src 'none'`（不允许任何 fetch），
+ *       但 jsPsych 8.2.3 的 dist/index.browser.min.js 末尾有
+ *       `//# sourceMappingURL=index.browser.min.js.map` 注释，
+ *       浏览器执行时会自动 fetch sourcemap → CSP 拦截。
+ *
+ * 不 strip 的后果：sandbox console 报 "Connecting to ... violates
+ *       Content Security Policy directive: 'connect-src 'none''"
+ *       （虽然 jsPsych 主体仍能跑，但开发者体验差、且 prod sourcemap
+ *        fetch 也会被拦）。
+ *
+ * 注：仅 strip **末尾**的 sourceMappingURL 注释（不在字符串字面量内），
+ *     不修改其他内容。
+ */
+function readJsWithoutSourcemap(path: string): string {
+  const src = fs.readFileSync(path, 'utf-8')
+  // 匹配末尾（允许前面有空行）//# sourceMappingURL=...
+  // 不贪婪 + 允许 URL 含引号或无引号
+  return src.replace(
+    /\n?\/\/#\s*sourceMappingURL=.*$/m,
+    '',
+  )
 }
 
 export default defineConfig({
