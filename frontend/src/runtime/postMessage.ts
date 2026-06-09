@@ -159,13 +159,26 @@ export const MAX_DATA_KEY_CHARS = 128
 /**
  * 严格 origin 校验：event.origin 必须严格等于 expectedOrigin
  *
- * 注意：
- * - 任何 '*' / '' / null origin 都不通过（iframe 在 sandbox 下 origin 通常是 'null'）
- * - 父组件传入 window.location.origin 作白名单
+ * v0.3.1+ 修正：iframe 在 sandbox="allow-scripts"（不带 allow-same-origin）
+ * 模式下 event.origin === 'null'（opaque origin）。这是浏览器的安全设计
+ * 强制行为，不是漏洞。父组件必须接受 'null' origin 才能跟 sandbox iframe
+ * 通信。
+ *
+ * 仍拒绝：
+ *   - 空字符串（伪 origin）
+ *   - '*'（postMessage 文档明确禁用）
+ *   - 不等于 expectedOrigin 的真实 origin（防跨 origin 攻击）
+ *
+ * 注意：源校验的"严格性"主要靠 source 字段（event.source === iframeEl.contentWindow）
+ * 而非 origin —— opaque origin 下 origin 永远 = 'null'，唯一能区分的
+ * 是 source 是不是我们的 iframe。
  */
 export function isOriginAllowed(eventOrigin: string, expectedOrigin: string): boolean {
-  if (!eventOrigin || eventOrigin === 'null' || eventOrigin === '*') return false
+  if (!eventOrigin || eventOrigin === '*') return false
   if (!expectedOrigin) return false
+  // v0.3.1+：接受 'null' origin（sandbox iframe 的 opaque origin）
+  if (eventOrigin === 'null') return true
+  // 非 opaque origin：必须严格等于 expectedOrigin
   return eventOrigin === expectedOrigin
 }
 
