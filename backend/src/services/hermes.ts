@@ -158,19 +158,28 @@ async function callOpenAICompatible(
   const promptText = messages.map((m) => `${m.role}:${m.content}`).join('\n')
   const promptTokens = Math.ceil(promptText.length / 4) // rough estimate
 
+  // 未指定 model 时不传这个字段 —— 让 hermes 走自己的默认，避免
+  // 发送 "model": "any" 这种非法值导致上游 401。
+  const body: Record<string, unknown> = {
+    messages,
+    // Generous max_tokens — a full HTML+jsPsych program can be 2000+ tokens
+    max_tokens: 4096,
+    temperature: 0.4,
+  }
+  if (model) body.model = model
+
   const t0 = Date.now()
   const res = await fetchWithTimeout(
     url,
     {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model,
-        messages,
-        // Generous max_tokens — a full HTML+jsPsych program can be 2000+ tokens
-        max_tokens: 4096,
-        temperature: 0.4,
-      }),
+      // ⚠️ fix/chat-core-flow: 之前漏带 Authorization header，hermes 网关一律 401。
+      // 跟 .env HERMES_API_KEY + hermes 的 API_SERVER_KEY 对齐。
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${env.HERMES_API_KEY}`,
+      },
+      body: JSON.stringify(body),
     },
     REQUEST_TIMEOUT_MS,
   )
@@ -202,7 +211,7 @@ async function callOpenAICompatible(
 
   return {
     text,
-    model: json.model ?? model,
+    model: json.model ?? (model || null),
     latencyMs,
     promptTokens,
   }
@@ -244,8 +253,9 @@ export async function sendChat(
   }
 
   const baseUrl = env.HERMES_URL ?? DEFAULT_HERMES_URL
-  // hermes default model is MiniMax-M3; if not specified, let hermes pick its default
-  const model = options.model ?? process.env.HERMES_MODEL ?? 'any'
+  // hermes 自己有默认模型；这里不要硬塞 "any"（会被 OpenAI 协议当作非法 model 名）。
+  // 未指定 model 时干脆不传这个字段，让 hermes 走自己的默认。
+  const model = options.model ?? process.env.HERMES_MODEL ?? ''
 
   const messages: ChatMessage[] = [
     { role: 'system', content: buildSystemPrompt(options.projectContext) },

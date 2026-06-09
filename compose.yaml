@@ -64,6 +64,9 @@ services:
       - OLLAMA_BASE_URL=http://ollama:11434
       - HERMES_URL=http://hermes:8642
       - HERMES_PORT=8642
+      # ⚠️ fix/chat-core-flow: backend 调 hermes 必须带 Authorization header，
+      # 这里把 .env 的 HERMES_API_KEY 注入到 backend 容器。
+      - HERMES_API_KEY=${HERMES_API_KEY}
       - HOST=0.0.0.0
       # 业务：materials 上传目录（与 /workspace/uploads bind mount 对齐）
       - UPLOAD_DIR=/workspace/uploads
