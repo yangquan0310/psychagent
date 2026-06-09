@@ -52,7 +52,13 @@ function versionToDto(row: AppVersionRow) {
   }
 }
 
-/** 校验当前用户对 app version 有读权限 —— 必须是 version 所属 project 的 owner */
+/** 校验当前用户对 app version 有读权限（v0.3.2+ 公开读 published）
+ *
+ * 规则：
+ *   - owner 任何状态可读
+ *   - 非 owner 仅当 app.status='published' AND project.status='published' 时可读
+ *   - 都不满足 → 404（防泄漏：draft/archived 不暴露给非 owner）
+ */
 async function assertCanReadVersion(
   versionId: string,
   userId: string,
@@ -61,10 +67,11 @@ async function assertCanReadVersion(
     return { ok: false, status: 400, message: 'version id must be a UUID' }
   }
 
-  const vRes = await pool.query<AppVersionRow & { app_project_id: string; app_project_owner_id: string }>(
+  const vRes = await pool.query<AppVersionRow & { app_project_id: string; app_project_owner_id: string; app_status: string; project_status: string }>(
     `SELECT v.id, v.app_id, v.version, v.program_js, v.program_html, v.program_hash,
             v.program_size_bytes, v.program_assets, v.manifest, v.source_chat_id, v.created_at,
-            a.project_id AS app_project_id, p.owner_id AS app_project_owner_id
+            a.project_id AS app_project_id, a.status AS app_status,
+            p.owner_id AS app_project_owner_id, p.status AS project_status
      FROM app_versions v
      JOIN apps a ON a.id = v.app_id
      JOIN projects p ON p.id = a.project_id
@@ -75,12 +82,14 @@ async function assertCanReadVersion(
     return { ok: false, status: 404, message: 'app version not found' }
   }
   const v = vRes.rows[0]
-  if (v.app_project_owner_id !== userId) {
-    // 防枚举：用 404 而不是 403
+  const isOwner = v.app_project_owner_id === userId
+  const isPublished = v.app_status === 'published' && v.project_status === 'published'
+  if (!isOwner && !isPublished) {
+    // 防枚举：draft/archived 状态对非 owner 返 404
     return { ok: false, status: 404, message: 'app version not found' }
   }
 
-  // 拼回 AppRow / ProjectRow 形状（只取 owner 校验需要的字段）
+  // 拼回 AppRow / ProjectRow 形状
   const appRes = await pool.query<AppRow>(
     `SELECT id, project_id, name, current_version_id, status, created_at FROM apps WHERE id = $1`,
     [v.app_id],
@@ -98,8 +107,8 @@ async function assertCanReadVersion(
     return { ok: false, status: 404, message: 'project not found' }
   }
 
-  // v 不带 program_js 字段（这里 SELECT 出来了），剥离回去
-  const { app_project_id: _pid, app_project_owner_id: _oid, ...versionRow } = v
+  // 剥离额外字段
+  const { app_project_id: _pid, app_project_owner_id: _oid, app_status: _as, project_status: _ps, ...versionRow } = v
 
   return {
     ok: true,

@@ -332,3 +332,78 @@ appsRoute.post('/apps/:id/publish', async (c) => {
     return c.json({ error: 'Internal Server Error', message: 'publish failed' }, 500)
   }
 })
+
+// ============================================================
+// PATCH /api/apps/:id —— 改 app 字段（name / status）
+//   body: { name?, status? }
+//   status 校验：'draft' | 'published' | 'archived'
+// ============================================================
+interface PatchAppBody {
+  name?: unknown
+  status?: unknown
+}
+
+const APP_VALID_STATUS = ['draft', 'published', 'archived'] as const
+
+appsRoute.patch('/apps/:id', async (c) => {
+  const userId = userIdOrThrow(c)
+  const appId = c.req.param('id')
+
+  const check = await assertAppInProject(appId, userId)
+  if (!check.ok) return check.response
+
+  let body: PatchAppBody
+  try {
+    body = (await c.req.json()) as PatchAppBody
+  } catch {
+    return c.json({ error: 'Bad Request', message: 'body must be valid JSON' }, 400)
+  }
+
+  const sets: string[] = []
+  const params: unknown[] = []
+
+  if (body.name !== undefined) {
+    if (typeof body.name !== 'string' || body.name.trim().length === 0) {
+      return c.json({ error: 'Bad Request', message: 'name must be non-empty string' }, 400)
+    }
+    const name = body.name.trim()
+    if (name.length > 100) {
+      return c.json({ error: 'Bad Request', message: 'name too long (max 100)' }, 400)
+    }
+    params.push(name)
+    sets.push(`name = $${params.length}`)
+  }
+
+  if (body.status !== undefined) {
+    if (typeof body.status !== 'string' || !APP_VALID_STATUS.includes(body.status as typeof APP_VALID_STATUS[number])) {
+      return c.json(
+        { error: 'Bad Request', message: `status must be one of: ${APP_VALID_STATUS.join(', ')}` },
+        400,
+      )
+    }
+    // 校验：要 published 必须有 current_version_id
+    if (body.status === 'published' && !check.app.current_version_id) {
+      return c.json(
+        { error: 'Bad Request', message: 'cannot publish app without any version (call POST /publish first)' },
+        400,
+      )
+    }
+    params.push(body.status)
+    sets.push(`status = $${params.length}`)
+  }
+
+  if (sets.length === 0) {
+    return c.json({ error: 'Bad Request', message: 'no fields to update' }, 400)
+  }
+
+  params.push(appId)
+  const r = await pool.query<AppRow>(
+    `UPDATE apps SET ${sets.join(', ')} WHERE id = $${params.length}
+     RETURNING id, project_id, name, current_version_id, status, created_at`,
+    params,
+  )
+  if (r.rowCount !== 1 || !r.rows[0]) {
+    return c.json({ error: 'Internal Server Error', message: 'app update returned no row' }, 500)
+  }
+  return c.json({ app: appToDto(r.rows[0]) }, 200)
+})

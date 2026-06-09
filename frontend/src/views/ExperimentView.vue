@@ -26,8 +26,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { ApiError } from '@/lib/apiClient'
-import { getProject, type Project } from '@/api/projects'
-import { listLobbyProjects } from '@/api/lobby'
+import { getLobbyProject, type LobbyProject } from '@/api/lobby'
 import Button from '@/components/ui/Button.vue'
 import Card from '@/components/ui/Card.vue'
 import Spinner from '@/components/ui/Spinner.vue'
@@ -42,7 +41,7 @@ const projectId = computed<string>(() => {
   return Array.isArray(v) ? (v[0] ?? '') : (v ?? '')
 })
 
-const project = ref<Project | null>(null)
+const project = ref<LobbyProject | null>(null)
 const loading = ref<boolean>(true)
 const errorMessage = ref<string>('')
 
@@ -67,11 +66,14 @@ async function loadProject(): Promise<void> {
   appVersionId.value = null
   consentChecked.value = false
   try {
-    const r = await getProject(projectId.value)
+    // v0.3.2+：published project 公开读，走 lobby API（不限制 owner）
+    //   - 404 含义：项目不存在 / 不是 published
+    //   - draft/archived 也返 404（防泄漏给非 owner）
+    const r = await getLobbyProject(projectId.value)
     project.value = r.project
   } catch (e) {
     if (e instanceof ApiError) {
-      if (e.status === 404) errorMessage.value = '项目不存在或您不是所有者'
+      if (e.status === 404) errorMessage.value = '项目不存在或未发布'
       else if (e.status === 401) errorMessage.value = '请先登录'
       else errorMessage.value = e.message
     } else {
@@ -88,19 +90,13 @@ async function loadAppVersion(): Promise<void> {
   appVersionError.value = ''
   appVersionId.value = null
   try {
-    // v0.3.1 阶段复用实验大厅接口拿 current_app_version_id
-    // （lobby 列表会过滤 published 项目；自己发布的项目也会出现在自己的列表里
-    //   但 lobby 是全用户可见的；OK）
-    const r = await listLobbyProjects()
-    const match = r.projects.find((p) => p.id === projectId.value)
-    if (match) {
-      appVersionId.value = match.current_app_version_id
+    // v0.3.2+：project 本身就是 LobbyProject，自带 current_app_version_id
+    // 不再调 listLobbyProjects.find()（那要求再列一遍，浪费 + 不准）
+    if (project.value) {
+      appVersionId.value = project.value.current_app_version_id
       if (!appVersionId.value) {
         appVersionError.value = '该项目尚未发布任何 app，无法开始实验'
       }
-    } else {
-      // 大厅没找到（项目可能不是 published）
-      appVersionError.value = '该项目尚未在大厅发布，无法开始实验'
     }
   } catch (e) {
     if (e instanceof ApiError) {

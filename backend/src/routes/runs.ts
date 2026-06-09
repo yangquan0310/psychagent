@@ -102,7 +102,7 @@ async function assertProjectOwner(
      FROM projects WHERE id = $1`,
     [projectId],
   )
-  if (r.rowCount === 0 || r.rows[0]?.owner_id !== userId) {
+  if (r.rowCount === 0 || !r.rows[0]) {
     return {
       ok: false,
       response: new Response(
@@ -111,7 +111,21 @@ async function assertProjectOwner(
       ),
     }
   }
-  return { ok: true, project: r.rows[0]! }
+  const p = r.rows[0]
+  // v0.3.2+：被试端可读 / 创建 run（project published 时）
+  const isOwner = p.owner_id === userId
+  const isPublished = p.status === 'published'
+  if (!isOwner && !isPublished) {
+    // 防泄漏：draft/archived 状态对非 owner 返 404
+    return {
+      ok: false,
+      response: new Response(
+        JSON.stringify({ error: 'Not Found', message: 'project not found' }),
+        { status: 404, headers: { 'content-type': 'application/json' } },
+      ),
+    }
+  }
+  return { ok: true, project: p }
 }
 
 // ---------- 工具：run 归属校验（必须属于这个 project） ----------
