@@ -40,6 +40,14 @@ const props = defineProps<{
   projectId: string
   /** 父组件 origin —— 等同 window.location.origin（强校验） */
   parentOrigin: string
+  /**
+   * v0.3.2+：使用模式
+   *   - 'subject'（被试端，默认）：纯 iframe 占满全屏，无 debug panel
+   *   - 'researcher'（研究者端 PreviewSandbox）：带右侧状态/事件/数据 panel
+   * ParticipantView 走 subject 模式；
+   * PreviewSandbox 走 researcher 模式（preview 调试需要看事件流）。
+   */
+  mode?: 'subject' | 'researcher'
 }>()
 
 const emit = defineEmits<{
@@ -329,7 +337,7 @@ if (import.meta.env.MODE !== 'production' && typeof window !== 'undefined') {
 </script>
 
 <template>
-  <div class="sandbox">
+  <div class="sandbox" :class="`sandbox--${mode ?? 'subject'}`">
     <div class="sandbox__frame-wrap">
       <iframe
         ref="iframeEl"
@@ -339,7 +347,8 @@ if (import.meta.env.MODE !== 'production' && typeof window !== 'undefined') {
         referrerpolicy="no-referrer"
       />
     </div>
-    <div class="sandbox__panel">
+    <!-- v0.3.2+：subject 模式不渲染 panel（被试只看程序，不看 debug 信息） -->
+    <div v-if="(mode ?? 'subject') === 'researcher'" class="sandbox__panel">
       <div class="sandbox__status">
         状态：<strong :data-status="status">{{ status }}</strong>
         · run id: <code>{{ run.id }}</code>

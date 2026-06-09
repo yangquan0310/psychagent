@@ -333,19 +333,6 @@ onBeforeUnmount(() => {
 
 //—— helpers for template ——
 
-function statusLabel(p: typeof phase.value): string {
-  switch (p) {
-    case 'init': return '初始化'
-    case 'need-login': return '需要登录'
-    case 'loading-program': return '加载 program.js'
-    case 'creating-run': return '创建 run'
-    case 'running': return '运行中'
-    case 'finished': return '已完成'
-    case 'abandoned': return '已放弃'
-    case 'error': return '出错'
-  }
-}
-
 function goLogin() {
   const next = encodeURIComponent(route.fullPath)
   window.location.href = `/login?next=${next}`
@@ -354,42 +341,32 @@ function goLogin() {
 
 <template>
   <main class="participant">
-    <header class="participant__header">
-      <h1>实验参与</h1>
-      <div class="participant__meta">
-        <span class="badge" :data-phase="phase">{{ statusLabel(phase) }}</span>
-        <span v-if="run" class="muted">
-          run id: <code>{{ run.id }}</code>
-        </span>
-        <span v-if="programSource" class="muted">
-          program 来源: <code>{{ programSource }}</code>
-        </span>
-      </div>
-    </header>
-
+    <!-- v0.3.2+：被试端只显示 iframe 占满全屏，header / debug panel / 完成态 全部隐藏。
+         错误态仍展示（让被试知道发生了什么）。 -->
     <!-- 错误态 -->
-    <section v-if="phase === 'error'" class="card error">
+    <section v-if="phase === 'error'" class="participant__error">
       <h2>无法开始</h2>
       <p>{{ errorMessage }}</p>
       <p class="muted">检查 query 参数（project / app_version）是否正确；或后端是否可达。</p>
     </section>
 
     <!-- 需要登录 -->
-    <section v-else-if="phase === 'need-login'" class="card">
+    <section v-else-if="phase === 'need-login'" class="participant__error">
       <h2>需要登录</h2>
       <p>本视图要求当前 user 已登录（创建 run 走 Bearer JWT 鉴权）。</p>
       <button class="btn" @click="goLogin">前往登录</button>
     </section>
 
-    <!-- 加载中 -->
-    <section v-else-if="phase === 'init' || phase === 'loading-program' || phase === 'creating-run'" class="card">
-      <p class="status">{{ statusLabel(phase) }}…</p>
+    <!-- 加载中（被试不需要看具体 phase，简化为"加载中…"） -->
+    <section v-else-if="phase === 'init' || phase === 'loading-program' || phase === 'creating-run'" class="participant__loading">
+      <p>加载中…</p>
     </section>
 
-    <!-- 运行中 -->
+    <!-- 运行中：纯 iframe 占满全屏 -->
     <section v-else-if="phase === 'running' && run" class="participant__runtime">
       <IframeSandbox
         ref="sandboxRef"
+        mode="subject"
         :program-js="programJs"
         :run="run"
         :project-id="projectId"
@@ -402,26 +379,12 @@ function goLogin() {
         @host-error="onHostError"
         @status="onSandboxStatus"
       />
-      <details class="participant__program-source">
-        <summary>查看 program.js 源码（debug）</summary>
-        <pre><code>{{ programJs }}</code></pre>
-      </details>
     </section>
 
-    <!-- 完成 -->
-    <section v-else-if="phase === 'finished'" class="card finished">
+    <!-- 完成：极简提示 -->
+    <section v-else-if="phase === 'finished'" class="participant__finished">
       <h2>已完成</h2>
-      <p>
-        run 状态：<strong :data-status="finalStatus">{{ finalStatus }}</strong>
-      </p>
-      <p class="muted">
-        run_data: <code>{{ lastDataCount }}</code> 条 ·
-        run_events: <code>{{ lastEventCount }}</code> 条
-      </p>
-      <p v-if="errorMessage" class="warn">⚠ {{ errorMessage }}</p>
-      <div class="actions">
-        <a class="btn" :href="`/?project=${projectId}`">返回首页</a>
-      </div>
+      <p>感谢您的参与。可以关闭此页面。</p>
     </section>
   </main>
 </template>
