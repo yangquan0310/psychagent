@@ -46,6 +46,8 @@ import { materialsRoute } from './routes/materials.js'
 import { chatRoute } from './routes/chat.js'
 import { runsRoute } from './routes/runs.js'
 import { lobbyRoute } from './routes/lobby.js'
+import { appsRoute } from './routes/apps.js'
+import { appVersionsRoute } from './routes/appVersions.js'
 
 const app = new Hono()
 
@@ -87,6 +89,11 @@ app.route('/api/lobby', lobbyRoute)
 app.route('/api/projects/:id/materials', materialsRoute)
 app.route('/api/projects/:id/chat', chatRoute)
 app.route('/api/projects/:id/runs', runsRoute)
+
+// v0.3.2+：apps + app_versions（数据全部进 postgres）
+// appsRoute 同时挂 '/api/projects/:pid/apps' 和 '/api/apps/:id/...' 两套路径（路由内分别处理）
+app.route('/api', appsRoute)
+app.route('/api/app-versions', appVersionsRoute)
 
 // ---------- 健康检查（含 DB + Hermes状态） ----------
 
