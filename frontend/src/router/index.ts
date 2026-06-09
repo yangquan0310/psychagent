@@ -61,11 +61,12 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/ParticipantView.vue'),
     meta: { public: true },
   },
-  // v0.2.0 demo 兼容路径 —— 保留 4 步状态机旧入口
+  // v0.2.0 兼容路径 —— 现在指 v0.3.0 iframe runtime demo
+  // （v0.2.0 的 4 步状态机旧入口已在 v0.3.0 被 iframe 沙箱取代；保留路径以防旧链接失效）
   {
     path: '/v2-demo',
     name: 'v2-demo',
-    component: () => import('@/views/LegacyDemoView.vue'),
+    component: () => import('@/views/ParticipantView.vue'),
     meta: { public: true },
   },
   {

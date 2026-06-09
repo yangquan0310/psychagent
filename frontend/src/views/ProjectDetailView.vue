@@ -16,7 +16,7 @@ import { useRoute, useRouter } from 'vue-router'
 
 import {
   getProject,
-  updateProject,
+  patchProject,
   deleteProject,
   type Project,
   type ProjectStatus,
@@ -252,7 +252,7 @@ async function saveOverview() {
   overviewError.value = ''
   overviewSuccess.value = ''
   try {
-    const r = await updateProject(projectId.value, {
+    const r = await patchProject(projectId.value, {
       name: editName.value.trim(),
       description: editDescription.value,
       status: editStatus.value,

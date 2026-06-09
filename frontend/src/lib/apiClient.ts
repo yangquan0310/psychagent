@@ -69,7 +69,9 @@ export async function apiFetch<T>(path: string, options: RequestOptions = {}): P
     Accept: 'application/json',
     ...(options.headers ?? {}),
   }
-  if (options.body !== undefined) {
+  // FormData 由浏览器自己设 Content-Type（带 boundary）；其他 body 走 JSON
+  const isFormData = options.body instanceof FormData
+  if (options.body !== undefined && !isFormData) {
     headers['Content-Type'] = 'application/json'
   }
   if (!options.anonymous) {
@@ -84,7 +86,11 @@ export async function apiFetch<T>(path: string, options: RequestOptions = {}): P
     res = await fetch(url, {
       method: options.method ?? 'GET',
       headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      body: options.body === undefined
+        ? undefined
+        : isFormData
+          ? (options.body as FormData)
+          : JSON.stringify(options.body),
     })
   } catch (err) {
     throw new ApiError(

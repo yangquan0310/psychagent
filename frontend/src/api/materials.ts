@@ -1,6 +1,7 @@
 // project materials CRUD
 // 注意：kind 来自 backend 校验表 —— 'text'|'image'|'audio'|'video'|'json'
-import { request } from './client'
+// 走 lib/apiFetch（统一 fetch + Bearer + 错误抛出）
+import { apiFetch } from '@/lib/apiClient'
 
 export type MaterialKind = 'text' | 'image' | 'audio' | 'video' | 'json'
 
@@ -21,7 +22,7 @@ export interface MaterialDetail {
 }
 
 export function listMaterials(projectId: string): Promise<{ materials: Material[] }> {
-  return request<{ materials: Material[] }>(
+  return apiFetch<{ materials: Material[] }>(
     `/api/projects/${encodeURIComponent(projectId)}/materials`,
     { method: 'GET' },
   )
@@ -31,7 +32,7 @@ export function getMaterial(
   projectId: string,
   mid: string,
 ): Promise<MaterialDetail> {
-  return request<MaterialDetail>(
+  return apiFetch<MaterialDetail>(
     `/api/projects/${encodeURIComponent(projectId)}/materials/${encodeURIComponent(mid)}`,
     { method: 'GET' },
   )
@@ -46,15 +47,15 @@ export function uploadMaterial(
   form.append('file', params.file)
   form.append('name', params.name)
   form.append('kind', params.kind)
-  return request<{ material: Material }>(
+  return apiFetch<{ material: Material }>(
     `/api/projects/${encodeURIComponent(projectId)}/materials`,
     { method: 'POST', body: form },
   )
 }
 
 export function deleteMaterial(projectId: string, mid: string): Promise<void> {
-  return request<void>(
+  return apiFetch<void>(
     `/api/projects/${encodeURIComponent(projectId)}/materials/${encodeURIComponent(mid)}`,
-    { method: 'DELETE', expectEmpty: true },
+    { method: 'DELETE' },
   )
 }
