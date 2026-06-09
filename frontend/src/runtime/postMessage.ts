@@ -137,7 +137,9 @@ export const MAX_PROGRAM_CHARS = 200_000
  * 但 sandbox 仍只允许脚本执行（不 allow-same-origin），不接触父 origin，
  * 且 host API（dataSet / event）走 postMessage + 严格 origin 校验。
  */
-import { loadJsPsychBundle, needsJsPsychInline } from './jsPsychAssets'
+// v0.3.2-alpha 早期 inline 替换路径已撤掉；sandbox 直接 fetch unpkg。详见
+// buildSandboxSrcdocWithAssets 的注释。jsPsychAssets.ts 文件保留，等 v0.4.x
+// 接入本地库镜像（frontend/public/jspsych-assets/）时复用 needsJsPsychInline。
 
 export function isHtmlProgram(programJs: string): boolean {
   const trimmed = programJs.trimStart()
@@ -353,62 +355,35 @@ export function buildSandboxSrcdoc(
 }
 
 /**
- * v0.3.1+ 异步版本：sandbox 渲染前先 await 一次 jsPsych 资源（fetch /jspsych-assets/...）
- * 如果 programJs 引用了 jsPsych CDN，则**同步 inline** 进 srcdoc，
- * 避免 sandbox iframe 走 unpkg/jsdelivr 等慢网络。
+ * v0.3.1+ 异步版本（v0.3.2-alpha 回退到 unpkg 直连）
+ *
+ * v0.3.2-alpha 早期版本尝试把 jsPsych UMD inline 到 srcdoc（编译期 ?raw import），
+ * 遇到几个真问题：
+ *   1) jsPsych 主库 UMD 末尾 `initJsPsych = jsPsychModule.initJsPsych` 是 var 声明，
+ *      在 sandbox iframe 里没挂 window；program.js 顶层 `const jsPsych = initJsPsych(...)`
+ *      报 ReferenceError。fix: 追加 `window.initJsPsych = jsPsychModule.initJsPsych`。
+ *   2) jsPsych 主库 export 的 `jsPsychModule.jsPsych` 是 jsPsych CLASS（$.JsPsych=Ge），
+ *      不是实例。`window.jsPsych = jsPsychModule.jsPsych` 让 program 拿到 class 而不是
+ *      instance，`jsPsych.run(...)` 调不到原型方法。
+ *   3) plugin UMD（survey-likert）IIFE 形式 `var x = (function(...)(...))`，hoist 时机在
+ *      IIFE 立即调用那一刻才完成；如果 inline 后顺序错（plugin 先于主库），`jsPsychModule`
+ *      未定义，IIFE 抛 ReferenceError，plugin var 没赋值成功 → `jsPsychSurveyLikert is
+ *      not defined`（被试端真实撞到的错）。
+ *
+ * 决策：撤掉 inline 替换，让 sandbox iframe 直接 fetch unpkg/jsdelivr。sandbox CSP 已
+ * 允许 `https:` 外部脚本（HTML 路径下的 cspMeta），network 走 jsPsych 官方 CDN，
+ * jsPsych 本身版本对插件版本配套经过官方测试，hoist/global/IIFE 全是 browser native
+ * 行为，不会再有"伪inline"问题。
+ *
+ * 代价：被试端首次加载慢（CDN 几百 KB），但只下载一次（browser cache）。被试 IP 在
+ * 国内的话 unpkg 偶尔慢——这种场景留给 v0.4.x 用本地库镜像（jsPsych / plugins 放
+ * `frontend/public/jspsych-assets/`，sandbox 走 `/jspsych-assets/...` 相对路径）。
  */
 export async function buildSandboxSrcdocWithAssets(
   programJs: string,
   parentOrigin: string,
 ): Promise<string> {
-  let srcdoc = buildSandboxSrcdoc(programJs, parentOrigin)
-  if (isHtmlProgram(programJs) && needsJsPsychInline(programJs)) {
-    try {
-      const bundle = await loadJsPsychBundle()
-      srcdoc = inlineJsPsychAssets(srcdoc, bundle)
-    } catch (err) {
-      console.warn('[buildSandboxSrcdocWithAssets] failed to load jsPsych assets:', err)
-      // 降级：保持原 srcdoc（仍走 unpkg）
-    }
-  }
-  return srcdoc
-}
-
-/**
- * 把 hermes 输出中引用的 jsPsych CDN 资源替换为**已加载的本地字符串**。
- * bundle 来自 loadJsPsychBundle() 异步结果。
- */
-function inlineJsPsychAssets(
-  html: string,
-  bundle: { js: string; surveyLikert: string; css: string },
-): string {
-  let out = html
-  // 1) <script src="https://unpkg.com/jspsych..."> → <script>{bundle.js}</script>
-  out = out.replace(
-    /<script\b([^>]*)\bsrc\s*=\s*["']https?:\/\/(?:unpkg\.com|cdn\.jsdelivr\.net|cdnjs\.cloudflare\.com)[^"']*jspsych[^"']*["']([^>]*)>\s*<\/script>/gi,
-    () => wrapScript(bundle.js),
-  )
-  // 2) <script src="...plugin-survey-likert..."> → 内联 plugin
-  out = out.replace(
-    /<script\b([^>]*)\bsrc\s*=\s*["']https?:\/\/(?:unpkg\.com|cdn\.jsdelivr\.net|cdnjs\.cloudflare\.com)[^"']*plugin-survey-likert[^"']*["']([^>]*)>\s*<\/script>/gi,
-    () => wrapScript(bundle.surveyLikert),
-  )
-  // 3) <link rel="stylesheet" href="...jspsych.css"> → <style>{bundle.css}</style>
-  out = out.replace(
-    /<link\b([^>]*)\bhref\s*=\s*["']https?:\/\/(?:unpkg\.com|cdn\.jsdelivr\.net|cdnjs\.cloudflare\.com)[^"']*jspsych[^"']*\.css["']([^>]*)\/?>/gi,
-    () => wrapStyle(bundle.css),
-  )
-  return out
-}
-
-function wrapScript(js: string): string {
-  const safe = js.replace(/<\/script/gi, '<\\/script')
-  return `<script>${safe}</script>`
-}
-
-function wrapStyle(css: string): string {
-  const safe = css.replace(/<\/style/gi, '<\\/style')
-  return `<style>${safe}</style>`
+  return buildSandboxSrcdoc(programJs, parentOrigin)
 }
 
 /**
@@ -474,13 +449,11 @@ function buildHtmlSandboxSrcdoc(
 
   let doc = programJs
 
-  // 0) v0.3.1+：把 hermes 引用的 jsPsych CDN 资源替换为内联字符串
-  //   （避免 sandbox iframe 走 unpkg/jsdelivr 等慢网络）
-  //   —— 这里只标记，async 替换在 buildSandboxSrcdocWithAssets 做
-  if (needsJsPsychInline(doc)) {
-    // 不在这里 inline（同步函数里 fetch 不可用）
-    // buildSandboxSrcdocWithAssets 会先 await loadJsPsychBundle 再替换
-  }
+  // 0) v0.3.2-alpha 早期版本会 inline jsPsych UMD 进 srcdoc；遇到 class vs instance /
+  //    IIFE hoist / 全局未挂 window 等问题后撤掉。sandbox 现在直接走 unpkg/jsdelivr
+  //    等官方 CDN，jsPsych 自己的版本配套由官方测试过。详见 buildSandboxSrcdocWithAssets
+  //    的注释。v0.4.x 计划：把 jsPsych / plugins 镜像到 frontend/public/jspsych-assets/，
+  //    sandbox 走相对路径；届时再把 jsPsychAssets.needsJsPsychInline 接回来做判断点。
 
   // 1) 注入 CSP meta 到 <head>（如果存在）；如果不存在则 wrap 一层
   const headOpenMatch = doc.match(/<head[^>]*>/i)
