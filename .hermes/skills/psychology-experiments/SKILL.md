@@ -23,18 +23,24 @@ triggers:
 
 # jsPsych 心理学实验 / 问卷开发
 
-jsPsych (v8.x) 是行为科学的行业标准框架。**单 HTML 文件 + 本地库**就能跑一个完整实验。
+jsPsych (v8.x) 是行为科学的行业标准框架。**单 HTML 文件 + jsPsych 库**就能跑一个完整实验（PsychAgent 默认 unpkg CDN；离线分发场景用本地 libs）。
 
-> **库安装到用户的项目根目录 `./libs/`**（真实目录，不是软链）。HTML 用 `../libs/...` 引用。零网络依赖、避开浏览器跟踪保护对 CDN 的拦截、项目可独立打包分发。
+> **PsychAgent 平台（v0.3.2+）默认走 CDN**：HTML 用 unpkg 引用 jsPsych + plugins，sandbox iframe 直接 fetch。
 >
-> 标准工作流（在项目根目录跑脚本，会装到当前目录的 `libs/`）：
-> ```bash
-> cd /path/to/your-project
-> bash /opt/data/skills/psychology-experiments/scripts/setup-local-libs.sh
-> # → 生成 libs/{jspsych,css,plugins}/,约 4.2 MB
+> ```html
+> <link rel="stylesheet" href="https://unpkg.com/jspsych@8.2.3/css/jspsych.css">
+> <script src="https://unpkg.com/jspsych@8.2.3"></script>
+> <script src="https://unpkg.com/@jspsych/plugin-survey-likert@2.2.0"></script>
 > ```
 >
-> 详见 `references/cdn-vs-local.md` 和 `references/bulk-cdn-to-local-migration.md`。
+> **为什么 CDN 是 PsychAgent 默认**：
+> - sandbox iframe 的 CSP 已允许 https: 外部脚本（`buildHtmlSandboxSrcdoc` 的 cspMeta）
+> - frontend 早期试过把 jsPsych UMD inline 到 srcdoc，遇到 3 个真坑（class vs instance / IIFE hoist / 全局未挂 window），撤掉了
+> - browser cache 之后二次加载秒级；首次加载 unpkg 几百 KB，有网络成本
+>
+> **本地 `libs/` 什么时候才用**：
+> - 你要把实验**离线分发**（U 盘、zip、不能上网的实验室机器）—— 见 `references/cdn-vs-local.md` 和 `references/bulk-cdn-to-local-migration.md` 的反向用法
+> - 离线分发时：在项目根跑 `bash /opt/data/skills/psychology-experiments/scripts/setup-local-libs.sh` → 生成 `libs/{jspsych,css,plugins}/`，HTML 改成 `../libs/...`
 
 ## 何时用
 
@@ -51,17 +57,17 @@ jsPsych (v8.x) 是行为科学的行业标准框架。**单 HTML 文件 + 本地
 
 ## 5 分钟起步(单页 Likert 问卷)
 
-把 HTML 放在 `templates/` 或 `projects/` 目录下，用相对路径引用本地库：
+**PsychAgent 平台（默认）**：HTML 直接用 unpkg CDN：
 
 ```html
 <!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link href="../libs/css/jspsych.css" rel="stylesheet">
-<script src="../libs/jspsych/jspsych.js"></script>
-<script src="../libs/plugins/html-keyboard-response.js"></script>
-<script src="../libs/plugins/survey-likert.js"></script>
+<link rel="stylesheet" href="https://unpkg.com/jspsych@8.2.3/css/jspsych.css">
+<script src="https://unpkg.com/jspsych@8.2.3"></script>
+<script src="https://unpkg.com/@jspsych/plugin-html-keyboard-response@2.1.0"></script>
+<script src="https://unpkg.com/@jspsych/plugin-survey-likert@2.2.0"></script>
 </head><body></body><script>
 const jsPsych = initJsPsych({ on_finish: () => jsPsych.data.displayData() });
 const timeline = [];
@@ -87,23 +93,34 @@ jsPsych.run(timeline);
 </script>
 ```
 
-**直接双击这个 HTML 即可运行**,或用 `python3 -m http.server` 起本地服务。
+**离线分发（U 盘 / 实验室无网机器）**：把 `<script src=...>` 改成 `../libs/...` 相对路径，先在项目根跑 `bash setup-local-libs.sh` 装 libs。详见"## 用户有独立项目目录时"。
 
-## 插件选择(本地路径)
+直接双击这个 HTML 在浏览器打开即可（CDN 版本需要联网）。
 
-`scripts/setup-local-libs.sh` 默认下载 10 个常用插件到 `./libs/plugins/`（在项目根运行脚本时）。需要新增插件：手动 curl 单个文件到 `libs/plugins/`，详见 `references/bulk-cdn-to-local-migration.md` 坑3。
+## 插件选择（PsychAgent 平台默认走 unpkg CDN）
 
-| 任务 | 插件 | 本地路径 |
-|------|------|---------|
-| 显示文字+键盘反应 | `html-keyboard-response` | `../libs/plugins/html-keyboard-response.js` |
-| 显示图片+键盘 | `image-keyboard-response` | `../libs/plugins/image-keyboard-response.js` |
-| 单题 Likert | `survey-likert` | `../libs/plugins/survey-likert.js` |
-| 多题单选/多选/文本 | `survey-multi-choice` / `survey-text` | `../libs/plugins/survey-multi-choice.js` 等 |
-| 复杂多页多题型 | `survey` (SurveyJS) | `../libs/plugins/survey.js` |
-| 自定义 HTML 表单 | `survey-html-form` | `../libs/plugins/survey-html-form.js` |
-| 媒体预加载 | `preload` | `../libs/plugins/preload.js` |
-| 按钮反应 | `html-button-response` | `../libs/plugins/html-button-response.js` |
-| 音频+键盘 | `audio-keyboard-response` | `../libs/plugins/audio-keyboard-response.js` |
+| 任务 | 插件 | CDN URL（默认） | 离线路径（仅 U 盘/无网场景） |
+|------|------|---------------|--------------------------|
+| 显示文字+键盘反应 | `html-keyboard-response` | `https://unpkg.com/@jspsych/plugin-html-keyboard-response@2.1.0` | `../libs/plugins/html-keyboard-response.js` |
+| 显示图片+键盘 | `image-keyboard-response` | `https://unpkg.com/@jspsych/plugin-image-keyboard-response@2.1.0` | `../libs/plugins/image-keyboard-response.js` |
+| 单题 Likert | `survey-likert` | `https://unpkg.com/@jspsych/plugin-survey-likert@2.2.0` | `../libs/plugins/survey-likert.js` |
+| 多题单选/多选/文本 | `survey-multi-choice` / `survey-text` | `https://unpkg.com/@jspsych/plugin-survey-multi-choice@2.1.0` | `../libs/plugins/survey-multi-choice.js` 等 |
+| 复杂多页多题型 | `survey` (SurveyJS) | `https://unpkg.com/@jspsych/plugin-survey@1.0.0` | `../libs/plugins/survey.js` |
+| 自定义 HTML 表单 | `survey-html-form` | `https://unpkg.com/@jspsych/plugin-survey-html-form@1.0.0` | `../libs/plugins/survey-html-form.js` |
+| 媒体预加载 | `preload` | `https://unpkg.com/@jspsych/plugin-preload@2.1.0` | `../libs/plugins/preload.js` |
+| 按钮反应 | `html-button-response` | `https://unpkg.com/@jspsych/plugin-html-button-response@2.1.0` | `../libs/plugins/html-button-response.js` |
+| 音频+键盘 | `audio-keyboard-response` | `https://unpkg.com/@jspsych/plugin-audio-keyboard-response@2.1.0` | `../libs/plugins/audio-keyboard-response.js` |
+
+**版本配套（必看）**：
+- jsPsych **8.2.3** + 插件 **2.1.x** 是当前官方验证组合
+- `survey-likert` 例外要 **2.2.x**（其他插件没出 2.2）
+- `survey` / `survey-html-form` 是 1.0.x 系列（独立的 SurveyJS 体系）
+- **混用版本会出 "trial type not recognized" 或 plugin 没挂到 jsPsych 的错**
+
+**离线分发才用 libs/**：
+- 跑 `bash scripts/setup-local-libs.sh` 把 CDN 下载到 `./libs/plugins/`
+- HTML 改成 `../libs/plugins/...` 相对路径
+- 详见 `references/bulk-cdn-to-local-migration.md`（反向用法）和 `references/cdn-vs-local.md`
 
 **全功能 SurveyJS** 适合:问卷 5+ 题、含分页/分支/校验/条件显示,需要专业问卷交互。
 
@@ -161,7 +178,7 @@ on_finish: () => {
 3. **数据完整性** - `jsPsych.data.get().values()` 确认行数=试次数,字段齐全
 4. **Response 字段形态** - 见 `references/gotchas.md` 坑点 #1
 5. **移动端** - 加 `<meta name="viewport" content="width=device-width, initial-scale=1">` 后用 Chrome DevTools 设备模拟看
-6. **库文件加载** - Network 面板确认所有 `../libs/...` CSS/JS 200
+6. **库文件加载** - Network 面板确认所有 `unpkg.com/jspsych@8.2.3` 和 `unpkg.com/@jspsych/plugin-*@*.x.x` 200
 7. **试次时长** - 注视点/刺激显示时间用 `trial_duration`,别靠 `setTimeout`
 8. **数据下载** - 实际触发下载,文件名带 subject_id+时间戳
 
@@ -176,9 +193,9 @@ on_finish: () => {
 1. **`survey-likert` 的 `data.response` 是对象,不是字符串**
    - 文档示例容易让人以为 response 是 "0 完全不会"
    - 正确解析:`const score = Object.values(d.response).find(v => typeof v === 'number')`
-2. **CDN 版本必须 8.2.3 配 plugin 2.1.0** - 大版本不兼容会导致 plugin 不识别
+2. **CDN 版本必须 8.2.3 配 plugin 2.1.0（survey-likert 例外 2.2.0）** - 大版本不兼容会导致 plugin 不识别
 3. **SurveyJS 表单缺 viewport meta tag 不响应式** - 加 `<meta name="viewport" content="width=device-width, initial-scale=1">`
-4. **Edge / Firefox / Safari 跟踪保护拦截 CDN storage** - 控制台报 "Tracking Prevention blocked access to storage" 时 jsPsych experiment_id 每次刷新都重建,**数据无法 join 同一被试**;**永远优先用本地 `libs/`**,详细决策树见 `references/cdn-vs-local.md`
+4. **PsychAgent 平台默认 unpkg CDN** —— 但如果你**离线分发**（U 盘 / 无网实验室），CDN 加载失败 = 白屏；这时才需要 `setup-local-libs.sh` 装到 `./libs/`，HTML 用 `../libs/...`。决策树见 `references/cdn-vs-local.md`。
 
 ## 进阶范式(动态刺激 / 多阶段 / 信号检测)
 
@@ -194,11 +211,14 @@ on_finish: () => {
 5. **改数据出口**: 把 `displayData()` 换成自动下载或 POST
 6. **跑一遍**: 浏览器开 DevTools 走完全程,console 无报错(尤其看 Tracking Prevention 警告)
 7. **改样式**: 标题/字体/颜色,放 `<style>` 里
-8. **部署**: Prolific 用 `?PROLIFIC_PID=xxx` 接 URL 参数;本地分发把整个 `psychology-experiments/` 目录打成 zip,被试双击 `templates/...html` 即可
+8. **部署到 PsychAgent**: 直接 publish HTML 文档（POST 给 backend；sandbox iframe 走 CDN 加载 jsPsych）
+9. **离线分发（可选）**: 把整个 `psychology-experiments/` 目录打成 zip + 先跑 `setup-local-libs.sh` 装 libs，被试双击 `templates/...html` 即可
 
-## 用户有独立项目目录时：libs 装到项目根（真实目录，不用软链）
+## 离线分发（U 盘 / 无网实验室）：libs 装到项目根（真实目录，不用软链）
 
-如果用户在独立项目目录下做实验（如 `/opt/data/workspace/<project>/`），把 libs **物理放进项目根** `./libs/`。HTML 引用 `../libs/...` 即可（一级子目录用 `../libs/...`，二级用 `../../libs/...`）。
+> ⚠️ **PsychAgent 平台默认走 CDN，不需要这一步**。只在你要把实验**离线分发**时（U 盘、zip、不能上网的实验室机器）才需要。
+
+如果用户要在**独立项目目录**下做实验（如 `/opt/data/workspace/<project>/`），把 libs **物理放进项目根** `./libs/`。HTML 引用 `../libs/...` 即可（一级子目录用 `../libs/...`，二级用 `../../libs/...`）。
 
 ```bash
 cd /path/to/project
@@ -208,7 +228,7 @@ bash /opt/data/skills/psychology-experiments/scripts/setup-local-libs.sh
 
 **为什么不用 symlink**（常见误用）：symlink 在 Windows、跨设备、zip 分发时会断链；用户要求"直接移动过去"——libs 作为真实目录随项目走，分发零依赖。skill 只维护 `scripts/setup-local-libs.sh` 作为可重跑的下载入口，不留 `libs/` 在 skill 内部（避免脚本默认路径歧义）。
 
-> ⚠️ **v0.3.2 架构变更**：PsychAgent 平台**不再**走 `/opt/data/.hermes/workspace/<project>/` 文件系统路径——所有 hermes 生成的 HTML 文档由 backend 接收后存 **postgres `app_versions.program_html` TEXT 列**,sandbox iframe 通过 `GET /api/app-versions/:id/program` 拉取,前端走编译期 inline 替换把 jsPsych 本地库内联进 srcdoc(零网络、零 CORS)。HTML 中引用 `../libs/...` 仍 OK —— frontend v3 inline 替换会处理。详见 `docs/ARCHITECTURE.md`。
+> ⚠️ **v0.3.2 架构变更**：PsychAgent 平台**不再**走 `/opt/data/.hermes/workspace/<project>/` 文件系统路径——所有 hermes 生成的 HTML 文档由 backend 接收后存 **postgres `app_versions.program_html` TEXT 列**。sandbox iframe 通过 `GET /api/app-versions/:id/program` 拉取，CSP 允许 https: 外部脚本，HTML 直接用 unpkg CDN 引用 jsPsych / plugins（不走 frontend inline 路径——inline 路径已被撤，3 个 UMD 坑绕不过去）。HTML 中引用 `../libs/...` 仍 OK 但**离线分发场景才用得上**。详见 `docs/ARCHITECTURE.md`。
 
 ## v0.3.2+ 输出契约（publish 端硬校验）
 
