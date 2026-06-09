@@ -285,6 +285,28 @@ function buildSystemPrompt(
   return prompt + '\n' + lines.join('\n')
 }
 
+// ---------- Public API: ping hermes (health check) ----------
+
+/**
+ * Hermes container 是否在跑。
+ * 不强制 200 —— 只要连得上且不是 5xx 就算 up。
+ * 三档候选：`/health` → `/v1/models` → base URL，命中任一即返回 true。
+ * 用在 server.ts 的 `/health` 端点与启动自检。
+ */
+export async function pingHermes(): Promise<boolean> {
+  const baseUrl = env.HERMES_URL ?? DEFAULT_HERMES_URL
+  const candidates = [`${baseUrl}/health`, `${baseUrl}/v1/models`, baseUrl]
+  for (const candidate of candidates) {
+    try {
+      const res = await fetchWithTimeout(candidate, { method: 'GET' }, 5_000)
+      if (res.status < 500) return true
+    } catch {
+      // 继续试下一个候选
+    }
+  }
+  return false
+}
+
 // ---------- Utils ----------
 
 async function safeReadText(res: Response): Promise<string> {

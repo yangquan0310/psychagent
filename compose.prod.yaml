@@ -61,7 +61,16 @@ services:
       # 容器内通过服务名访问
       - DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
       - OLLAMA_BASE_URL=http://ollama:11434
-      - HERMES_URL=http://hermes:7777
+      - HERMES_URL=http://hermes:8642
+      # prod 必须显式注入强随机 JWT_SECRET ——env.ts dev 默认值仅供开发，生产不能用
+      - JWT_SECRET=${JWT_SECRET}
+      # 上传目录走命名卷挂载点（与 backend 的 volumes 段一致）
+      - UPLOAD_DIR=/var/lib/psych/uploads
+      - UPLOAD_MAX_BYTES=52428800  # 50 MB；如需更大再调
+      # CORS：prod frontend 在 nginx:80 → 主机 8080；如部署到 HTTPS 域名再改
+      - CORS_ORIGIN=http://localhost:8080
+    volumes:
+      - backend-uploads:/var/lib/psych/uploads
     depends_on:
       postgres:
         condition: service_healthy
@@ -82,8 +91,10 @@ services:
     image: nousresearch/hermes-agent:${TAG:-latest}
     container_name: psych-hermes-prod
     restart: always
-    ports:
-      - "8642:8642"
+    # prod 不对外暴露 hermes gateway（任何能访问主机 8642 的人都能直接调 LLM，
+    # 绕过 backend 鉴权 + run_data 落库）—— 只 expose 给同网络内的 backend
+    expose:
+      - "8642"
     environment:
       - TZ=Asia/Shanghai
       - NODE_ENV=production
@@ -161,3 +172,4 @@ volumes:
   postgres-data:
   ollama-data:
   hermes-data:
+  backend-uploads:

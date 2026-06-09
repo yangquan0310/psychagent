@@ -19,7 +19,8 @@
  * - GET    /:rid/data/:key                → 200 { data }                            // 取单个
  *
  * 鉴权：必须 requireUser 通过；project owner 一律可见 run；非 owner 404（防枚举）。
- * 参与者（participant_user_id = ctx.id）只对自己参与的 run 可见（防其他被试偷看 run_data）。
+ * 被试端（ParticipantView）实时性靠前端 in-memory refs 持有 run，
+ * 不通过 GET /api/projects/:id/runs/:rid 回查；participant 视角查询留给 v0.4.0。
  *
  * 安全约束（AGENTS.md）：
  * - 锁定 app_version_id 而非 app_id（实验可复现）

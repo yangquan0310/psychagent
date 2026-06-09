@@ -3,6 +3,112 @@
 > 记录项目层级的重大变更：架构、prompt 模板、模型选择、数据 schema、伦理边界、Agent 人格。
 > 跟 git commit 不同 —— CHANGELOG 面向"读历史的人"而不是"看 diff 的人"。
 
+## [v0.3.0] - 2026-06-09
+
+**实质性业务版本 —— 完整数据模型 + 统一鉴权 + iframe 沙箱运行时 + Hermes 协同设计**。
+v0.2.0 的 demo 路由全部下线，被替换为面向研究者 / 被试两端的真实业务接口。
+
+### 为什么改
+
+v0.2.0 还是个"调 Hermes 拿 demo 反馈"的玩具版本：被试直接走 `/api/v1/subjects`、`/api/v1/responses`，没有任何鉴权、没有 project 概念、没有 run 持久化。
+
+v0.3.0 把项目定位拉到"研究者 + 被试两端"的真实心理学实验平台：
+- **数据模型**全部重做：`subject_data` schema 删了，统一进 `public`；新增 `users / projects / materials / chat_sessions / chat_messages / apps / app_versions / runs / run_events / run_data` 10 张表（v0.3.1+ 评估是否把业务表迁到 `subject_data.*` schema 做隔离，AGENTS.md 已留标记）
+- **鉴权**从无 → HS256 JWT 统一 user 表（研究者 / 被试共用一份）
+- **iframe 沙箱运行时**首次落地：researcher 写的 `program.js` 在 `sandbox="allow-scripts"` iframe 里跑，host 端通过 postMessage 协议转发 `run_data` / `run_events` 持久化
+- **Hermes 协同设计**首次落地：研究者用 chat 跟 Hermes Agent 协作产出 `program.js`，chat session / message 全程留痕
+
+### 新增
+
+- **数据 schema（10 张表）**（`db/schema.sql`）：
+  - `users` —— 统一用户（研究者 / 被试）
+  - `projects` —— 研究者拥有的项目
+  - `materials` —— 项目素材（text / image / audio / video / json）
+  - `chat_sessions` / `chat_messages` —— 研究者 ↔ Hermes 对话留痕
+  - `apps` / `app_versions` —— 实验 app + 版本（锁定 `app_version_id` 保证可复现）
+  - `runs` —— 一次实验运行（被试作答一次 = 一条 run）
+  - `run_events` —— 运行期事件流（点击 / 翻页 / AI 调用 / 网络异常）
+  - `run_data` —— 运行期 key-value 持久化（作答内容 / 量表分数）
+- **统一鉴权**：
+  - HS256 JWT，`/api/auth/{register,login,me}`
+  - `JWT_SECRET` 从 env 注入（prod 必须显式设强随机串，dev 有占位 secret）
+- **业务路由（5 套）**：
+  - `auth` —— register / login / me
+  - `projects` —— CRUD + 嵌套 materials / chat / runs
+  - `materials` —— CRUD + multipart 上传 + 文件下载
+  - `chat` —— sessions / messages，调 Hermes Gateway（`http://hermes:8642`）
+  - `runs` —— runs / run_events / run_data 三层（鉴权 = project owner）
+- **iframe 沙箱运行时**（`frontend/src/runtime/`）：
+  - `IframeSandbox.vue` —— `sandbox="allow-scripts"` 跑 `program.js`
+  - `postMessage.ts` —— host ↔ iframe 双向协议（含 origin / protocol_version 强校验）
+  - payload 体积限制：event ≤ 16KB / data ≤ 64KB / program ≤ 200KB
+- **Hermes 客户端**（`backend/src/services/hermes.ts`）：
+  - OpenAI 兼容端点 `/v1/chat/completions`（优先），超时 120s
+  - 失败抛 `HermesChatError`，不静默 fallback
+- **frontend 设计系统 + 项目工作台**（`frontend/src/`）：
+  - `design/` —— design tokens + 基础组件
+  - `views/` —— LoginView / RegisterView / ProjectsView / ProjectDetailView / ParticipantView / HomeView
+  - `stores/auth.ts` —— Pinia store + 路由守卫
+  - `lib/apiClient.ts` —— 统一 fetch 客户端（所有 API 走这一份）
+
+### 变更 / 破坏性
+
+- **`backend/src/hermes.ts` 删除**（v0.2.0 demo dual-endpoint fallback + `DEMO_FALLBACK_REPLY` 占位）：
+  - 统一改用 `services/hermes.ts` 的 `sendChat`；`pingHermes` 也搬过来共用一个 fetch 实现
+  - 失败不再 fallback demo 文案，直接抛 `HermesChatError`
+- **`backend/src/routes/{subjects,experiments,responses}.ts` 删除**（v0.2.0 demo）：
+  - 旧的 `subject_data.*` schema 已 DROP，这三个路由永远 500
+  - 改为 410 Gone 的方案评估过，最终选择删除（最干净；保留会让新人误以为表还在）
+- **`subject_data` schema 删除**：旧实验 / 被试 / 作答 / ai_calls 表整体 DROP，新数据全在 `public`
+- **`backend/src/db.ts`**：删 4 个旧 schema interface（ExperimentRow / SubjectRow / ResponseRow / AiCallRow），所有新代码走 `UserRow / ProjectRow / MaterialRow / RunRow / RunEventRow / RunDataRow`
+- **`frontend/src/api/runtime.ts`**：删本地 `ApiError` 类与 token 存储函数，统一复用 `lib/apiClient.ts`
+- **`frontend/src/layouts/{AppLayout,AuthLayout}.vue` 删除**：合并阶段遗留的未被任何 view 引用的死代码
+- **CORS 配置**：从硬编码 `localhost:5173` 改为 `env.CORS_ORIGIN` 注入（逗号分隔），dev 默认 5173，prod 必须显式注入
+- **`compose.prod.yaml`**：
+  - `backend` 注入 `JWT_SECRET` / `UPLOAD_DIR` / `UPLOAD_MAX_BYTES` / `CORS_ORIGIN`
+  - `HERMES_URL` 从错端口 `7777` 修成 `8642`（对齐 Nous Research Gateway）
+  - `hermes` 改 `expose: ["8642"]`（不再对外暴露，绕过鉴权风险）
+  - 加 `backend-uploads` 命名卷持久化上传素材
+
+### 安全
+
+- **iframe 沙箱**：`sandbox="allow-scripts"`（**不带** `allow-same-origin`）；postMessage 强校验 origin + protocol_version + payload 体积
+- **JWT**：`exp` + `sub` 校验；prod 必须用强随机 `JWT_SECRET`（dev 有占位）
+- **CORS**：env 注入，prod 不能用 dev 默认
+- **Hermes gateway**：prod 不对外暴露 8642，仅 backend 可调用
+- **数据分层**：被试数据全部走 postgres（不写 `.hermes/`），`.hermes/` 走 git 白名单策略（v0.1.1 确立）
+
+### 已知问题 / 限制（留给 v0.3.1+ 修）
+
+- **`api/runtime.ts` 已重构为复用 `lib/apiClient`**，但 `lib/apiClient` 自身**还没有 unit test** —— 第二关内部测试要补
+- **backend lint / test 未配置**：仓库根 `package.json` 没有 `lint` / `test` 脚本，本地三关只能跑 typecheck。v0.3.1 补 eslint + vitest 基础设施
+- **`server.ts` 5 处仍直接读 `process.env.X`**（HERMES_URL 等），绕过 `env.ts` 校验。留 v0.3.1 治理
+- **JWT 未设 `aud` / `iss` 校验**：未来加 admin-backend / 第三方调 backend 时需要补
+- **被试数据未隔离 schema**：业务表全在 `public`，AGENTS.md "建议 subject_data" 未达成。v0.3.1 评估是否真要分 schema
+- **iframe 沙箱攻击测试**未在 dev 容器内手测（verifier self-check 跑过代码路径但没真开 Chrome 跑 4 组攻击）。第二关内部测试阶段补 `docs/security-tests-v0.3.0.md`
+
+### 升级指引
+
+从 v0.2.0 升级到 v0.3.0 **无法平滑迁移数据**——`subject_data.*` schema 已 DROP。
+- 拉新代码
+- `docker compose down`（停旧容器）
+- `docker compose up -d --build`
+- `docker compose exec postgres psql -U $POSTGRES_USER -d $POSTGRES_DB -f /workspace/db/schema.sql`（应用 v0.3.0 schema）
+- 进 backend 容器跑冒烟：`curl http://localhost:4000/health`（应返回 hermes: ok）
+
+### 规划（v0.3.1+ 候选）
+
+- [ ] 补 eslint + vitest 基础设施（`backend/package.json` / `frontend/package.json` / 根 `package.json`）
+- [ ] `server.ts` 5 处 `process.env.X` 改走 `env.X`
+- [ ] JWT 加 `aud` / `iss` 校验
+- [ ] iframe 沙箱 4 组攻击测试（`docs/security-tests-v0.3.0.md`）
+- [ ] 评估业务表迁到 `subject_data.*` schema（AGENTS.md 数据分层目标）
+- [ ] `docs/BACKUP.md` —— postgres + hermes-data + backend-uploads 三卷备份 / 恢复 / 归档
+- [ ] `docs/ETHICS.md` —— IRB 知情同意流程、被试撤回 / 删除数据流程
+- [ ] `admin-web/` `admin-backend/` 骨架（v0.1.1 立项）
+
+---
+
 ## [v0.1.1] - 2026-06-08
 
 **架构意图锁定 —— 双 web app + `.hermes/` 白名单**（不改代码，先把方向钉住）。

@@ -39,4 +39,8 @@ export const env = {
  // 上传目录 ——容器内走 /app/uploads（与 compose.yaml bind mount 保持一致）
  UPLOAD_DIR: optional('UPLOAD_DIR', '/app/uploads'),
  UPLOAD_MAX_BYTES: Number(optional('UPLOAD_MAX_BYTES', String(50 * 1024 * 1024))),
+
+ // CORS 允许的 origin ——逗号分隔；缺省 dev 期默认值（5173）；prod 必须显式注入
+ // （prod frontend 在 nginx:80 → 主机 8080，所以 prod 应注入 http://localhost:8080）
+ CORS_ORIGIN: optional('CORS_ORIGIN', 'http://localhost:5173,http://127.0.0.1:5173'),
 }

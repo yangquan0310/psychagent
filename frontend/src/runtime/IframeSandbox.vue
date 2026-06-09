@@ -315,7 +315,9 @@ watch(
 )
 
 // 调试用：暴露部分内部数据（dev console）
-if (typeof window !== 'undefined') {
+// —— 必须加 prod 守卫：任意 XSS 都可能通过 __psychSandbox.postRunStatus('completed')
+// 伪造 run 落库，或 postDataSet 写假数据。
+if (import.meta.env.MODE !== 'production' && typeof window !== 'undefined') {
   ;(window as unknown as { __psychSandbox?: unknown }).__psychSandbox = {
     postDataGet,
     postDataSet,

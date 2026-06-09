@@ -14,10 +14,22 @@
 // - GET  /api/projects/:id/runs/:rid/data/:key
 //
 // 设计要点：
-// - Bearer JWT 存 localStorage（这是研究者自己的登录态，不是被试数据；AGENTS.md
-//   "不把被试数据存储到浏览器" 的红线针对的是 PII / 作答内容，token 是 auth 凭据）
+// - HTTP 客户端统一复用 lib/apiClient（fetch + ApiError + token 持久化），
+//   本文件只写 endpoint 形态与类型，不再重复实现 fetch / 错误处理 / token 存储
+// - Bearer JWT 存 localStorage（researcher 自己的登录态，不是被试数据；AGENTS.md
+//   "不把被试数据存储到浏览器" 红线针对的是 PII / 作答内容，token 是 auth 凭据）
 // - 所有路径走相对 /api/*，由 vite dev proxy / nginx 反代到 backend
 // - 错误统一抛 ApiError，UI 层捕获
+
+import {
+  ApiError,
+  apiFetch,
+  getToken,
+  setToken as persistToken,
+} from '@/lib/apiClient'
+
+// re-export 给 IframeSandbox / ParticipantView / HomeView 等老 import 路径继续可用
+export { ApiError }
 
 //—— 类型 ——
 
@@ -79,74 +91,40 @@ export interface RunEvent {
   payload: Record<string, unknown>
 }
 
-//—— 错误类型 ——
+//—— Token 存储（re-export 别名，保持老 import 路径兼容）——
+//
+// 真实实现统一在 lib/apiClient（与 api/auth.ts / api/projects.ts 等共用）。
+// 这里只留 alias 给老 view（HomeView / ParticipantView）继续用 runtime 的路径读 token。
 
-export class ApiError extends Error {
-  readonly status: number
-  readonly url: string
-  readonly body: unknown
-
-  constructor(message: string, status: number, url: string, body: unknown) {
-    super(message)
-    this.name = 'ApiError'
-    this.status = status
-    this.url = url
-    this.body = body
-  }
-}
-
-//—— 基础地址 ——
-// 优先用 VITE_API_BASE_URL；缺省走同源（dev 期 vite proxy 配 /api → backend:4000）
-
-const BASE_URL =
-  (import.meta.env.VITE_API_BASE_URL &&
-    import.meta.env.VITE_API_BASE_URL.replace(/\/+$/, '')) ||
-  ''
-
-//—— Token 存储 ——
-
-const TOKEN_STORAGE_KEY = 'psych.auth.token'
-
-export function loadToken(): string | null {
-  try {
-    return localStorage.getItem(TOKEN_STORAGE_KEY)
-  } catch {
-    return null
-  }
-}
+export const loadToken = getToken
 
 export function saveToken(token: string): void {
-  try {
-    localStorage.setItem(TOKEN_STORAGE_KEY, token)
-  } catch {
-    /* localStorage 不可用（隐私模式 / 磁盘满）—— 不阻断 UI */
-  }
+  persistToken(token)
 }
 
 export function clearToken(): void {
-  try {
-    localStorage.removeItem(TOKEN_STORAGE_KEY)
-  } catch {
-    /* ignore */
-  }
+  persistToken(null)
 }
 
 //—— 内部工具 ——
 
-interface RequestOptions {
+interface AuthedFetchOptions {
   method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
   body?: unknown
-  token?: string | null
-  /** 是否需要 token；缺省 true */
+  /** 强制要求登录态；缺省 true。仅公开端点（login / register）传 false */
   requireAuth?: boolean
 }
 
-async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
-  const method = opts.method ?? 'GET'
-  const requireAuth = opts.requireAuth !== false
-  const token = opts.token !== undefined ? opts.token : loadToken()
-
-  if (requireAuth && !token) {
+/**
+ * 走 lib/apiFetch，但在无 token 时主动抛 ApiError（401）。
+ * 与 apiFetch 的区别：apiFetch 只在 server 返回 401 时清 token；本函数在请求前
+ * 就拦截"客户端已确认无 token"的场景，让 UI 可以立刻跳转 /login，不必等
+ * server round-trip。
+ */
+async function authedFetch<T>(path: string, options: AuthedFetchOptions = {}): Promise<T> {
+  const requireAuth = options.requireAuth !== false
+  const method = options.method ?? 'GET'
+  if (requireAuth && !getToken()) {
     throw new ApiError(
       `需要登录：${method} ${path}（未找到 auth token）`,
       401,
@@ -154,75 +132,47 @@ async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
       null,
     )
   }
-
-  const url = `${BASE_URL}${path}`
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-  }
-  if (token) headers['Authorization'] = `Bearer ${token}`
-
-  let res: Response
-  try {
-    res = await fetch(url, {
-      method,
-      headers,
-      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-    })
-  } catch (err) {
-    throw new ApiError(
-      `网络请求失败：${(err as Error).message || '未知错误'}`,
-      0,
-      url,
-      null,
-    )
-  }
-
-  let parsed: unknown = null
-  const text = await res.text()
-  if (text) {
-    try {
-      parsed = JSON.parse(text)
-    } catch {
-      parsed = text
-    }
-  }
-
-  if (!res.ok) {
- const message =
-      typeof parsed === 'object' && parsed !== null && 'message' in parsed
-        ? String((parsed as { message: unknown }).message)
-        : `请求失败 ${res.status} ${res.statusText}`
-    throw new ApiError(message, res.status, url, parsed)
-  }
-
-  return parsed as T
+  return apiFetch<T>(path, {
+    method,
+    body: options.body,
+    // apiFetch 默认会读 token 注入 Authorization；这里显式覆盖让语义清晰
+    anonymous: !requireAuth,
+  })
 }
 
 //—— Auth API ——
 
 export function register(body: RegisterRequest): Promise<AuthResponse> {
-  return request<AuthResponse>('/api/auth/register', { method: 'POST', body, requireAuth: false })
+  return authedFetch<AuthResponse>('/api/auth/register', {
+    method: 'POST',
+    body,
+    requireAuth: false,
+  })
 }
 
 export function login(body: LoginRequest): Promise<AuthResponse> {
-  return request<AuthResponse>('/api/auth/login', { method: 'POST', body, requireAuth: false })
+  return authedFetch<AuthResponse>('/api/auth/login', {
+    method: 'POST',
+    body,
+    requireAuth: false,
+  })
 }
 
 export function me(): Promise<{ user: UserPublic }> {
-  return request<{ user: UserPublic }>('/api/auth/me')
+  return authedFetch<{ user: UserPublic }>('/api/auth/me')
 }
 
 //—— Runs API ——
 
 export function createRun(projectId: string, appVersionId: string): Promise<{ run: Run }> {
-  return request<{ run: Run }>(`/api/projects/${encodeURIComponent(projectId)}/runs`, {
-    method: 'POST',
-    body: { app_version_id: appVersionId },
-  })
+  return authedFetch<{ run: Run }>(
+    `/api/projects/${encodeURIComponent(projectId)}/runs`,
+    { method: 'POST', body: { app_version_id: appVersionId } },
+  )
 }
 
 export function getRun(projectId: string, runId: string): Promise<{ run: Run }> {
-  return request<{ run: Run }>(
+  return authedFetch<{ run: Run }>(
     `/api/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(runId)}`,
   )
 }
@@ -232,7 +182,7 @@ export function patchRunStatus(
   runId: string,
   status: Run['status'],
 ): Promise<{ run: Run }> {
-  return request<{ run: Run }>(
+  return authedFetch<{ run: Run }>(
     `/api/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(runId)}`,
     { method: 'PATCH', body: { status } },
   )
@@ -246,7 +196,7 @@ export function postRunEvent(
   kind: string,
   payload?: Record<string, unknown>,
 ): Promise<{ event: RunEvent }> {
-  return request<{ event: RunEvent }>(
+  return authedFetch<{ event: RunEvent }>(
     `/api/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(runId)}/events`,
     { method: 'POST', body: { kind, payload: payload ?? {} } },
   )
@@ -256,7 +206,7 @@ export function listRunEvents(
   projectId: string,
   runId: string,
 ): Promise<{ events: RunEvent[] }> {
-  return request<{ events: RunEvent[] }>(
+  return authedFetch<{ events: RunEvent[] }>(
     `/api/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(runId)}/events`,
   )
 }
@@ -270,7 +220,7 @@ export function putRunData(
   value: unknown,
   meta?: Record<string, unknown>,
 ): Promise<{ data: RunData }> {
-  return request<{ data: RunData }>(
+  return authedFetch<{ data: RunData }>(
     `/api/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(runId)}/data/${encodeURIComponent(key)}`,
     { method: 'PUT', body: { value, meta: meta ?? {} } },
   )
@@ -283,5 +233,5 @@ export function getRunData(
 ): Promise<{ data: RunData | RunData[] }> {
   const base = `/api/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(runId)}/data`
   const path = key ? `${base}/${encodeURIComponent(key)}` : base
-  return request<{ data: RunData | RunData[] }>(path)
+  return authedFetch<{ data: RunData | RunData[] }>(path)
 }

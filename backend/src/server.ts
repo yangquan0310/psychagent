@@ -1,17 +1,6 @@
 /**
  *心理学实验/问卷 — 后端 API入口
  *
- * v0.2.0 demo路由：
- * GET /health 健康检查（含 DB 连通性）
- * GET /api/v1/info 服务元信息 + 上游状态
- * GET /api/v1/experiments 列实验
- * GET /api/v1/experiments/:id 单个实验
- * POST /api/v1/subjects UPSERT 被试（anonymous_id）
- * GET /api/v1/subjects/:id 取被试
- * POST /api/v1/responses落库 +调 Hermes（demo核心）
- * GET /api/v1/responses/:id 取 response
- * GET /api/v1/responses?subject_id=... 被试历史
- *
  * v0.3.0+统一 user鉴权（HS256 JWT）：
  * POST /api/auth/register 注册
  * POST /api/auth/login登录
@@ -46,11 +35,9 @@ import { Hono } from 'hono'
 import { serve } from '@hono/node-server'
 import { cors } from 'hono/cors'
 
+import { env } from './env.js'
 import { pool, pingDatabase } from './db.js'
-import { pingHermes } from './hermes.js'
-import { subjectsRoute } from './routes/subjects.js'
-import { experimentsRoute } from './routes/experiments.js'
-import { responsesRoute } from './routes/responses.js'
+import { pingHermes } from './services/hermes.js'
 import { authRoute } from './routes/auth.js'
 import { projectsRoute } from './routes/projects.js'
 import { materialsRoute } from './routes/materials.js'
@@ -61,12 +48,16 @@ const app = new Hono()
 
 // ---------- 全局中间件 ----------
 
-// CORS —— dev 期 Vite 在5173，backend 在4000，必须开放
+// CORS —— origin 从 env.CORS_ORIGIN 读（逗号分隔），dev 默认 5173，prod 必须显式注入
+const corsOrigins = env.CORS_ORIGIN
+  .split(',')
+  .map((s) => s.trim())
+  .filter((s) => s.length > 0)
 app.use('*', cors({
- origin: ['http://localhost:5173', 'http://127.0.0.1:5173'],
- credentials: false,
- allowMethods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
- allowHeaders: ['Content-Type', 'Authorization'],
+  origin: corsOrigins,
+  credentials: false,
+  allowMethods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
+  allowHeaders: ['Content-Type', 'Authorization'],
 }))
 
 // 请求日志（不打印 body，避免泄露被试作答）
@@ -78,10 +69,6 @@ app.use('*', async (c, next) => {
 })
 
 // ----------路由挂载 ----------
-
-app.route('/api/v1/subjects', subjectsRoute)
-app.route('/api/v1/experiments', experimentsRoute)
-app.route('/api/v1/responses', responsesRoute)
 
 // 统一 user鉴权（v0.3.0+；替换之前的 adminAuth）
 app.route('/api/auth', authRoute)
@@ -116,32 +103,28 @@ app.get('/health', async (c) => {
 // ---------- 元信息 ----------
 
 app.get('/api/v1/info', (c) =>
- c.json({
- name: 'experiment-app-backend',
- description: '心理学实验/问卷业务 API（v0.3.0+：统一 user鉴权 + projects/materials/chat 等）',
- version: '0.3.0',
- endpoints: {
- health: 'GET /health',
- info: 'GET /api/v1/info',
- auth: 'POST /api/auth/register, POST /api/auth/login, GET /api/auth/me',
- projects:
- 'GET /api/projects, POST /api/projects, GET /api/projects/:id, PATCH /api/projects/:id, DELETE /api/projects/:id',
- materials:
- 'GET /api/projects/:id/materials, POST /api/projects/:id/materials (multipart), GET /api/projects/:id/materials/:mid, GET /api/projects/:id/materials/:mid/file, DELETE /api/projects/:id/materials/:mid',
-  chat:
-  'GET /api/projects/:id/chat/sessions, POST /api/projects/:id/chat/sessions, GET /api/projects/:id/chat/sessions/:sid/messages, POST /api/projects/:id/chat/sessions/:sid/messages (调 hermes)',
-  runs:
-  'POST /api/projects/:id/runs, GET /api/projects/:id/runs, GET /api/projects/:id/runs/:rid, PATCH /api/projects/:id/runs/:rid, DELETE /api/projects/:id/runs/:rid, POST/GET /api/projects/:id/runs/:rid/events, PUT/GET /api/projects/:id/runs/:rid/data[/:key]',
- experiments: 'GET /api/v1/experiments, GET /api/v1/experiments/:id',
- subjects: 'POST /api/v1/subjects, GET /api/v1/subjects/:id',
- responses:
- 'POST /api/v1/responses (核心), GET /api/v1/responses/:id, GET /api/v1/responses?subject_id=...',
- },
- upstream: {
- hermes: process.env.HERMES_URL ?? 'http://hermes:8642',
- database: process.env.DATABASE_URL?.replace(/:[^:@]+@/, ':***@') ?? 'not configured',
- },
- }),
+  c.json({
+    name: 'experiment-app-backend',
+    description: '心理学实验/问卷业务 API（v0.3.0+：统一 user鉴权 + projects/materials/chat 等）',
+    version: '0.3.0',
+    endpoints: {
+      health: 'GET /health',
+      info: 'GET /api/v1/info',
+      auth: 'POST /api/auth/register, POST /api/auth/login, GET /api/auth/me',
+      projects:
+        'GET /api/projects, POST /api/projects, GET /api/projects/:id, PATCH /api/projects/:id, DELETE /api/projects/:id',
+      materials:
+        'GET /api/projects/:id/materials, POST /api/projects/:id/materials (multipart), GET /api/projects/:id/materials/:mid, GET /api/projects/:id/materials/:mid/file, DELETE /api/projects/:id/materials/:mid',
+      chat:
+        'GET /api/projects/:id/chat/sessions, POST /api/projects/:id/chat/sessions, GET /api/projects/:id/chat/sessions/:sid/messages, POST /api/projects/:id/chat/sessions/:sid/messages (调 hermes)',
+      runs:
+        'POST /api/projects/:id/runs, GET /api/projects/:id/runs, GET /api/projects/:id/runs/:rid, PATCH /api/projects/:id/runs/:rid, DELETE /api/projects/:id/runs/:rid, POST/GET /api/projects/:id/runs/:rid/events, PUT/GET /api/projects/:id/runs/:rid/data[/:key]',
+    },
+    upstream: {
+      hermes: process.env.HERMES_URL ?? 'http://hermes:8642',
+      database: process.env.DATABASE_URL?.replace(/:[^:@]+@/, ':***@') ?? 'not configured',
+    },
+  }),
 )
 
 // ----------错误兜底 ----------
