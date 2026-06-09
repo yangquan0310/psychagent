@@ -67,7 +67,7 @@ const phase = ref<
 
 const errorMessage = ref<string>('')
 const programJs = ref<string>('')
-const programSource = ref<'inline' | 'chat-attachment' | 'demo-default'>('demo-default')
+const programSource = ref<'inline' | 'app-version' | 'chat-attachment' | 'demo-default'>('demo-default')
 const run = ref<Run | null>(null)
 const sandboxRef = ref<InstanceType<typeof IframeSandbox> | null>(null)
 
@@ -118,12 +118,17 @@ async function loadProgramFromChatAttachment(
   }
 }
 
-async function resolveProgram(): Promise<{ source: 'inline' | 'chat-attachment' | 'demo-default'; js: string }> {
+async function resolveProgram(): Promise<{ source: 'inline' | 'app-version' | 'chat-attachment' | 'demo-default'; js: string }> {
   // 1) inline ?program=...
   if (inlineProgramParam.value) {
     return { source: 'inline', js: inlineProgramParam.value }
   }
-  // 2) chat attachment
+  // 2) v0.3.2+：app_version → 走 GET /api/app-versions/:id/program 拿 program_html
+  if (appVersionId.value && /^[0-9a-f-]{36}$/i.test(appVersionId.value)) {
+    const fromVersion = await loadProgramFromAppVersion(appVersionId.value)
+    if (fromVersion) return { source: 'app-version', js: fromVersion }
+  }
+  // 3) v0.3.1 旧路径：chat attachment
   if (chatSessionParam.value && chatMessageIndex.value >= 0) {
     const fromChat = await loadProgramFromChatAttachment(
       chatSessionParam.value,
@@ -131,8 +136,35 @@ async function resolveProgram(): Promise<{ source: 'inline' | 'chat-attachment' 
     )
     if (fromChat) return { source: 'chat-attachment', js: fromChat }
   }
-  // 3) demo fallback
+  // 4) demo fallback
   return { source: 'demo-default', js: DEMO_PROGRAM_JS }
+}
+
+/**
+ * v0.3.2+：从 app_versions 拿 program_html
+ *   - 走 GET /api/app-versions/:id/program
+ *   - 后端返 JSON { program_html, manifest, program_hash, ... }
+ *   - sandbox 吃 program_html（v0.3.1 已支持 HTML 字符串）
+ */
+async function loadProgramFromAppVersion(versionId: string): Promise<string | null> {
+  const token = loadToken()
+  if (!token) return null
+  try {
+    const base = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '')
+    const url = `${base}/api/app-versions/${encodeURIComponent(versionId)}/program`
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+    if (!res.ok) {
+      console.warn('[ParticipantView] app_version program fetch failed:', res.status, res.statusText)
+      return null
+    }
+    const data = (await res.json()) as { program_html?: string; program_js?: string }
+    return data.program_html ?? data.program_js ?? null
+  } catch (err) {
+    console.error('[ParticipantView] app_version program fetch error:', err)
+    return null
+  }
 }
 
 //—— 初始化 ——
