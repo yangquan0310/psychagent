@@ -326,7 +326,8 @@ appsRoute.post('/apps/:id/publish', async (c) => {
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     console.error('[apps/publish] failed:', msg)
-    if (msg.includes('too large')) {
+    // 用户可修复的校验失败 → 400（带原因），让 hermes / 前端能针对性修复
+    if (msg.includes('too large') || msg.includes('not runnable')) {
       return c.json({ error: 'Bad Request', message: msg }, 400)
     }
     return c.json({ error: 'Internal Server Error', message: 'publish failed' }, 500)

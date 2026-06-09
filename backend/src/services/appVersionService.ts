@@ -20,6 +20,7 @@
 import { createHash } from 'node:crypto'
 import { pool } from '../db.js'
 import type { AppRow, AppVersionRow } from '../db.js'
+import { validateProgramHtml } from './programHtmlValidator.js'
 
 /** v0.3.2+：单 app_version 体积上限（防止 postgres 撑爆） */
 const MAX_PROGRAM_HTML_BYTES = 1_000_000  // 1MB
@@ -67,6 +68,17 @@ export async function publishVersion(
   if (Buffer.byteLength(effectiveHtml, 'utf-8') > MAX_PROGRAM_HTML_BYTES) {
     throw new Error(
       `[publishVersion] program_html too large: ${Buffer.byteLength(effectiveHtml)} > ${MAX_PROGRAM_HTML_BYTES}`,
+    )
+  }
+
+  // v0.3.2+：最小可运行性校验（拒收"空壳 HTML" —— 只有 jsPsych CDN 引用但
+  // 没有 initJsPsych / jsPsych.run 调用，会让被试端 iframe 加载后啥也不做）
+  // 跟 .hermes/skills/psychology-experiments/SKILL.md "v0.3.2+ 输出契约" 对齐。
+  // 详细规则见 backend/src/services/programHtmlValidator.ts。
+  const validation = validateProgramHtml(effectiveHtml)
+  if (!validation.ok) {
+    throw new Error(
+      `[publishVersion] program_html not runnable: ${validation.reason} — ${validation.details}`,
     )
   }
 

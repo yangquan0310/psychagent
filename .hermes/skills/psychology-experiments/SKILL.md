@@ -25,9 +25,16 @@ triggers:
 
 jsPsych (v8.x) 是行为科学的行业标准框架。**单 HTML 文件 + 本地库**就能跑一个完整实验。
 
-> **jsPsych 核心 + 常用插件 + CSS 已预下载到 [`libs/`](./libs/)**（相对路径引用），双击 HTML 即可运行，无网络依赖，避开浏览器跟踪保护对 CDN 的拦截。详见 `libs/README.md` 和 `references/cdn-vs-local.md`。
+> **库安装到用户的项目根目录 `./libs/`**（真实目录，不是软链）。HTML 用 `../libs/...` 引用。零网络依赖、避开浏览器跟踪保护对 CDN 的拦截、项目可独立打包分发。
 >
-> 重新下载/升级本地库: `bash scripts/setup-local-libs.sh`（支持 `bash scripts/setup-local-libs.sh 8.2.5` 指定版本）。
+> 标准工作流（在项目根目录跑脚本，会装到当前目录的 `libs/`）：
+> ```bash
+> cd /path/to/your-project
+> bash /opt/data/skills/psychology-experiments/scripts/setup-local-libs.sh
+> # → 生成 libs/{jspsych,css,plugins}/,约 4.2 MB
+> ```
+>
+> 详见 `references/cdn-vs-local.md` 和 `references/bulk-cdn-to-local-migration.md`。
 
 ## 何时用
 
@@ -84,7 +91,7 @@ jsPsych.run(timeline);
 
 ## 插件选择(本地路径)
 
-所有插件已预下载到 `libs/plugins/`，下表给出本地引用路径。需要新增插件: 编辑 `scripts/setup-local-libs.sh` 的 `PLUGINS` 数组后重跑。
+`scripts/setup-local-libs.sh` 默认下载 10 个常用插件到 `./libs/plugins/`（在项目根运行脚本时）。需要新增插件：手动 curl 单个文件到 `libs/plugins/`，详见 `references/bulk-cdn-to-local-migration.md` 坑3。
 
 | 任务 | 插件 | 本地路径 |
 |------|------|---------|
@@ -189,18 +196,70 @@ on_finish: () => {
 7. **改样式**: 标题/字体/颜色,放 `<style>` 里
 8. **部署**: Prolific 用 `?PROLIFIC_PID=xxx` 接 URL 参数;本地分发把整个 `psychology-experiments/` 目录打成 zip,被试双击 `templates/...html` 即可
 
-## 用户有独立项目目录时：symlink 到 skill libs
+## 用户有独立项目目录时：libs 装到项目根（真实目录，不用软链）
 
-如果用户在独立项目目录下做实验,不要让 libs 跟着项目走;在项目根做软链接:
+如果用户在独立项目目录下做实验（如 `/opt/data/workspace/<project>/`），把 libs **物理放进项目根** `./libs/`。HTML 引用 `../libs/...` 即可（一级子目录用 `../libs/...`，二级用 `../../libs/...`）。
 
 ```bash
 cd /path/to/project
-ln -s /path/to/skills/psychology-experiments/libs ./libs
+bash /opt/data/skills/psychology-experiments/scripts/setup-local-libs.sh
+# → ./libs/{jspsych,css,plugins}/
 ```
 
-这样 skill 维护一份 libs,所有项目共享,HTML 引用 `./libs/...` 即可(子目录用 `../../libs/...`)。详见 `references/cdn-vs-local.md` 的"多项目共享库"节。
+**为什么不用 symlink**（常见误用）：symlink 在 Windows、跨设备、zip 分发时会断链；用户要求"直接移动过去"——libs 作为真实目录随项目走，分发零依赖。skill 只维护 `scripts/setup-local-libs.sh` 作为可重跑的下载入口，不留 `libs/` 在 skill 内部（避免脚本默认路径歧义）。
 
 > ⚠️ **v0.3.2 架构变更**：PsychAgent 平台**不再**走 `/opt/data/.hermes/workspace/<project>/` 文件系统路径——所有 hermes 生成的 HTML 文档由 backend 接收后存 **postgres `app_versions.program_html` TEXT 列**,sandbox iframe 通过 `GET /api/app-versions/:id/program` 拉取,前端走编译期 inline 替换把 jsPsych 本地库内联进 srcdoc(零网络、零 CORS)。HTML 中引用 `../libs/...` 仍 OK —— frontend v3 inline 替换会处理。详见 `docs/ARCHITECTURE.md`。
+
+## v0.3.2+ 输出契约（publish 端硬校验）
+
+PsychAgent backend 的 `POST /api/apps/:id/publish` 在写入 `program_html` 前会跑**最小可运行性校验**，**不满足则直接 400 拒收**（不会被写入 DB、不会出现在被试端）。硬约束如下，**任何 publish 必须全部满足**：
+
+| # | 校验项 | 触发原因 |
+|---|--------|---------|
+| 1 | `program_html` 非空、长度 ≥ 200 字节 | 防止空壳 `<!DOCTYPE html><html></html>` 之类占位 HTML |
+| 2 | 文档以 `<` 开头（HTML 文档而非纯 JS） | v0.3.2 sandbox 走 HTML 渲染路径，纯 JS 走 indirect eval（旧路径已废弃） |
+| 3 | 至少一个 `<script` 块 | 没有 script 就跑不了任何逻辑 |
+| 4 | 含 `initJsPsych(` 或 `jsPsychModule.initJsPsych(` | 验证 jsPsych 实例真的被创建 |
+| 5 | 含 `jsPsych.run(` | 验证 timeline 真的被启动（不是光定义不 run） |
+| 6 | 至少引用一次 jsPsych 主库（`<script src="...jspsych...">` 或内联 jsPsych 代码块） | 没有 jsPsych 库就没 initJsPsych 可调 |
+
+**反面教材（v0.3.2 第一次跑撞的坑）**：hermes 在没有 prompt 强约束的情况下输出了
+```html
+<!DOCTYPE html><html><head><script src="https://unpkg.com/jspsych@8.2.3"></script></head><body></body></html>
+```
+通过了 sandbox CSP 校验、iframe 也加载了，但 body 是空的、没有 initJsPsych 调用 → 被试看到一片空白、3 秒后被父组件 visibilitychange 兜底判 abandoned。**所以契约不是"前端能渲染"而是"iframe 跑得起来"。**
+
+### 写 program.html 时的硬模板
+
+每次输出 HTML 文档必须能通过上面 6 条校验。最简骨架（最小可运行 baseline）：
+
+```html
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="https://unpkg.com/jspsych@8.2.3/css/jspsych.css">
+  <script src="https://unpkg.com/jspsych@8.2.3"></script>
+  <script src="https://unpkg.com/@jspsych/plugin-survey-likert@2.2.0"></script>
+</head>
+<body>
+  <div id="jspsych-target"></div>
+  <script>
+    const jsPsych = initJsPsych({ display_element: 'jspsych-target' });
+    jsPsych.run([{ type: jsPsychSurveyLikert, questions: [{ prompt: '示例题', labels: ['1','2','3'], required: true }] }]);
+  </script>
+</body>
+</html>
+```
+
+**复制这个骨架 → 在 `<script>` 里改题目、改 timeline → 直接 publish 必过**。任何版本（哪怕空实验、占位题）也要保留 `initJsPsych` 和 `jsPsych.run` 调用。
+
+### 常见违反契约的写法
+
+- ❌ 只输出 `<script src="...jspsych...">` 不带调用代码（v0.3.2 第一次撞的）
+- ❌ 只调 `initJsPsych(...)` 但没 `jsPsych.run(...)` → iframe 加载但 timeline 不动
+- ❌ body 是注释或占位文本没有 `<div id="jspsych-target">` 和 `<script>` 块
+- ❌ 输出纯 JS（`const jsPsych = initJsPsych(...)` 一行）→ 走纯 JS 路径但 sandbox v0.3.2 已切到 HTML 渲染，纯 JS 会被识别为非法
 
 ## 模板清单 & 完整项目
 
