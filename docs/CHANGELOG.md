@@ -3,6 +3,41 @@
 > 记录项目层级的重大变更：架构、prompt 模板、模型选择、数据 schema、伦理边界、Agent 人格。
 > 跟 git commit 不同 —— CHANGELOG 面向"读历史的人"而不是"看 diff 的人"。
 
+## [未发布] → v0.3.1 候选
+
+**实验大厅 + 工作台卡片化**（feature 分支 `feature/frontend-lobby-and-cards`）。
+面向研究者"分发自己已发布的实验"和"浏览别人的实验"两个场景，把 v0.3.0 单一"我的项目"列表拆成两个页面 + 卡片化布局。
+
+### 新增
+
+- **后端 lobby 路由**（`backend/src/routes/lobby.ts`）：
+  - `GET /api/lobby/projects` —— 跨用户列所有 `status='published'` 的项目
+  - JOIN `users` 拿 `owner_display`（研究者展示名，不暴露 email 等 PII）
+  - 子查询附 `current_app_version_id`（该项目当前 published app 的 app_version；"进入实验"按钮要带这个 id）
+- **前端 lobby API / view**：
+  - `frontend/src/api/lobby.ts` —— `listLobbyProjects()` + `LobbyProject` 类型
+  - `frontend/src/views/LobbyView.vue` —— 大厅视图，固定卡片 + 进入实验跳转
+  - 路由 `/lobby`（受 auth 守卫）
+- **侧边栏导航调整**（`frontend/src/components/AppShell.vue`）：
+  - 移除"个人管理"项（v0.3.0 立项但尚未实现，集中资源先做大厅）
+  - 在"工作台"上方加"实验大厅"项（带拱门 SVG 图标）
+  - breadcrumb 同步更新
+- **共享项目卡片**（`frontend/src/components/ProjectCard.vue`）：
+  - 固定 `width: 280px` / `height: 200px`
+  - 状态徽标 + 标题（2 行截断） + 描述（2 行截断） + 元信息 + 主操作按钮
+  - 父容器用 `grid-template-columns: repeat(auto-fill, minmax(280px, 1fr))` 横向铺开，按页面宽度自动调整列数
+  - 大厅态：额外显示"研究者"标识；缺 `current_app_version_id` 的项目灰态显示"暂未就绪"
+- **工作台卡片化**（`frontend/src/views/ProjectsListView.vue`）：
+  - 旧的浅色 list 行换成共享 `ProjectCard`
+  - 沿用 design tokens + AppShell 深色主题
+  - 新建项目表单同步换成 `Button` / `EmptyState` 通用组件
+
+### 业务约束
+
+- `GET /api/lobby/projects` 受 `requireUser` 保护（仅登录研究者可看）—— v0.3.1 阶段不让被试匿名访问大厅，后续评估是否需要公开版
+- 跨用户列表只暴露 `display_name`（用户自填），不暴露 email / 手机号等 PII
+- 大厅点"进入实验"前先校验 `current_app_version_id`；没有 published app 的项目显示"暂未就绪"按钮（disabled），不能误进 500 错误
+
 ## [v0.3.0] - 2026-06-09
 
 **实质性业务版本 —— 完整数据模型 + 统一鉴权 + iframe 沙箱运行时 + Hermes 协同设计**。

@@ -3,6 +3,7 @@
  *
  * 设计：
  * - /login /register 公开
+ * - /lobby 实验大厅（跨用户列已发布项目）
  * - /projects 列表（受 auth 守卫）
  * - /projects/:id 详情（tab 容器）
  * - /projects/:id/chat "AI 协作" tab（重定向到默认 tab）
@@ -38,6 +39,12 @@ const routes: RouteRecordRaw[] = [
   {
     path: '/',
     redirect: '/projects',
+  },
+  {
+    path: '/lobby',
+    name: 'lobby',
+    component: () => import('@/views/LobbyView.vue'),
+    meta: { title: '实验大厅' },
   },
   {
     path: '/projects',

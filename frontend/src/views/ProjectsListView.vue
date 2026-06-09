@@ -1,16 +1,20 @@
 <script setup lang="ts">
 /**
- * 项目列表页
+ * 项目列表页（工作台）
  *  - 拉当前 user 的 projects
+ *  - 右侧"我的项目"用固定宽高卡片，按页面宽度自动调整列数
  *  - 支持新建项目（仅 name 必填，description 可选）
  *  - 点项目 → 跳到 /projects/:id
  */
 
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { ApiError } from '@/lib/apiClient'
 import { createProject, listProjects, type Project } from '@/api/projects'
+import ProjectCard from '@/components/ProjectCard.vue'
+import EmptyState from '@/components/EmptyState.vue'
+import Button from '@/components/ui/Button.vue'
 
 const router = useRouter()
 
@@ -76,15 +80,7 @@ function openProject(p: Project): void {
   void router.push(`/projects/${p.id}`)
 }
 
-function formatDate(iso: string): string {
-  if (!iso) return ''
-  try {
-    const d = new Date(iso)
-    return d.toLocaleString('zh-CN', { hour12: false })
-  } catch {
-    return iso
-  }
-}
+const hasProjects = computed<boolean>(() => !loading.value && projects.value.length > 0)
 
 onMounted(refresh)
 </script>
@@ -93,9 +89,13 @@ onMounted(refresh)
   <section class="projects">
     <div class="head">
       <h1>我的项目</h1>
-      <button type="button" class="btn-primary" @click="showCreate = !showCreate">
+      <Button
+        :variant="showCreate ? 'secondary' : 'primary'"
+        size="md"
+        @click="showCreate = !showCreate"
+      >
         {{ showCreate ? '取消' : '+ 新建项目' }}
-      </button>
+      </Button>
     </div>
 
     <form v-if="showCreate" class="create-form" @submit.prevent="onCreate">
@@ -117,170 +117,129 @@ onMounted(refresh)
         maxlength="2000"
       />
       <div class="form-actions">
-        <button type="submit" :disabled="creating" class="btn-primary">
+        <Button type="submit" variant="primary" :loading="creating" :disabled="creating">
           {{ creating ? '创建中…' : '创建并进入' }}
-        </button>
+        </Button>
       </div>
       <div v-if="createError" class="banner banner-error">{{ createError }}</div>
     </form>
 
     <div v-if="errorMessage" class="banner banner-error">{{ errorMessage }}</div>
 
-    <div v-if="loading" class="empty">加载中…</div>
-    <div v-else-if="projects.length === 0" class="empty">
-      <p>还没有项目。点击右上角"新建项目"开始。</p>
-    </div>
-    <ul v-else class="project-list">
-      <li
+    <div v-if="loading" class="loading">加载中…</div>
+    <EmptyState
+      v-else-if="!hasProjects"
+      icon="◌"
+      title="还没有项目"
+      description="点击右上角“新建项目”开始你的第一个心理学实验。"
+    />
+    <div v-else class="card-grid">
+      <ProjectCard
         v-for="p in projects"
         :key="p.id"
-        class="project-item"
-        tabindex="0"
+        :project="p"
+        :primary-action="{ label: '打开', to: `/projects/${p.id}` }"
         @click="openProject(p)"
-        @keyup.enter="openProject(p)"
-      >
-        <div class="row1">
-          <span class="pname">{{ p.name }}</span>
-          <span :class="['status-tag', `status-${p.status}`]">{{ p.status }}</span>
-        </div>
-        <p v-if="p.description" class="desc">{{ p.description }}</p>
-        <p class="meta">创建于 {{ formatDate(p.created_at) }}</p>
-      </li>
-    </ul>
+      />
+    </div>
   </section>
 </template>
 
 <style scoped>
 .projects {
-  max-width: 960px;
-  margin: 0 auto;
-  padding: 1.5rem;
+  width: 100%;
 }
+
 .head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 1rem;
+  margin-bottom: var(--space-5);
+  gap: var(--space-4);
 }
 h1 {
-  font-size: 1.4rem;
+  font-size: var(--fs-2xl);
+  font-weight: var(--fw-semibold);
+  color: var(--text-1);
+  margin: 0;
+  letter-spacing: 0.01em;
 }
-.btn-primary {
-  background: #2563eb;
-  color: #fff;
-  border: none;
-  padding: 0.5rem 0.9rem;
-  border-radius: 6px;
-  cursor: pointer;
-  font-size: 0.95rem;
-}
-.btn-primary:disabled {
-  background: #94a3b8;
-  cursor: not-allowed;
-}
+
 .create-form {
-  background: #fff;
-  border: 1px solid #e5e7eb;
-  border-radius: 8px;
-  padding: 1rem;
+  background: var(--bg-glass);
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-lg);
+  padding: var(--space-5);
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
-  margin-bottom: 1rem;
+  gap: var(--space-3);
+  margin-bottom: var(--space-5);
+  backdrop-filter: blur(8px);
 }
 .create-form label {
-  font-weight: 500;
-  font-size: 0.9rem;
+  font-weight: var(--fw-medium);
+  font-size: var(--fs-sm);
+  color: var(--text-2);
 }
 .create-form input,
 .create-form textarea {
-  padding: 0.5rem 0.7rem;
-  border: 1px solid #cbd5e1;
-  border-radius: 6px;
+  padding: var(--space-3) var(--space-4);
+  background: var(--bg-2);
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-sm);
+  color: var(--text-1);
   font-family: inherit;
-  font-size: 0.95rem;
+  font-size: var(--fs-md);
+  transition: border-color var(--duration-fast) var(--ease-out);
 }
-.create-form .form-actions {
+.create-form input:focus,
+.create-form textarea:focus {
+  outline: none;
+  border-color: var(--accent-1);
+  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.15);
+}
+.create-form input:disabled,
+.create-form textarea:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.create-form textarea {
+  resize: vertical;
+  font-family: inherit;
+}
+.form-actions {
   display: flex;
   justify-content: flex-end;
 }
-.empty {
-  padding: 3rem 1rem;
-  text-align: center;
-  color: #64748b;
-  background: #fff;
-  border: 1px dashed #cbd5e1;
-  border-radius: 8px;
-}
-.project-list {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-}
-.project-item {
-  background: #fff;
-  border: 1px solid #e5e7eb;
-  border-radius: 8px;
-  padding: 0.9rem 1rem;
-  cursor: pointer;
-  transition: border-color 0.15s, box-shadow 0.15s;
-}
-.project-item:hover,
-.project-item:focus {
-  border-color: #2563eb;
-  box-shadow: 0 1px 4px rgba(37, 99, 235, 0.1);
-  outline: none;
-}
-.row1 {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-}
-.pname {
-  font-weight: 600;
-  font-size: 1.05rem;
-}
-.status-tag {
-  font-size: 0.75rem;
-  padding: 0.15rem 0.5rem;
-  border-radius: 999px;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-.status-draft {
-  background: #f1f5f9;
-  color: #475569;
-}
-.status-published {
-  background: #dcfce7;
-  color: #166534;
-}
-.status-archived {
-  background: #fef3c7;
-  color: #92400e;
-}
-.desc {
-  color: #475569;
-  margin: 0.35rem 0 0.2rem;
-  font-size: 0.9rem;
-}
-.meta {
-  color: #94a3b8;
-  font-size: 0.8rem;
-  margin: 0;
-}
+
 .banner {
-  margin-top: 0.75rem;
-  padding: 0.6rem 0.8rem;
-  border-radius: 6px;
+  margin-top: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-sm);
 }
 .banner-error {
-  background: #fee2e2;
-  border: 1px solid #fca5a5;
-  color: #991b1b;
+  background: rgba(239, 68, 68, 0.10);
+  border: 1px solid rgba(239, 68, 68, 0.30);
+  color: #fca5a5;
+}
+
+.loading {
+  padding: var(--space-12) var(--space-6);
+  text-align: center;
+  color: var(--text-2);
+  background: var(--bg-glass);
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-lg);
+  font-size: var(--fs-md);
+}
+
+/* ============ 卡片网格（按页面宽度自动调整列数）============ */
+.card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: var(--space-5);
+  justify-items: start;
+  align-items: start;
 }
 </style>

@@ -65,22 +65,22 @@ const userInitials = computed<string>(() => {
 interface NavItem {
   to: string
   label: string
-  icon: 'dashboard' | 'project' | 'profile'
+  icon: 'lobby' | 'dashboard'
   match: (path: string) => boolean
 }
 
 const navItems: NavItem[] = [
   {
+    to: '/lobby',
+    label: '实验大厅',
+    icon: 'lobby',
+    match: (p) => p.startsWith('/lobby'),
+  },
+  {
     to: '/projects',
     label: '工作台',
     icon: 'dashboard',
     match: (p) => p === '/' || p.startsWith('/projects'),
-  },
-  {
-    to: '/profile',
-    label: '个人管理',
-    icon: 'profile',
-    match: (p) => p.startsWith('/profile'),
   },
 ]
 
@@ -89,7 +89,7 @@ const activePath = computed<string>(() => route.path)
 const breadcrumb = computed<string>(() => {
   const map: Record<string, string> = {
     '/projects': '我的项目',
-    '/profile': '个人管理',
+    '/lobby': '实验大厅',
   }
   if (map[route.path]) return map[route.path]
   if (route.path.startsWith('/projects/')) return '项目工作台'
@@ -179,9 +179,22 @@ function onLogout(): void {
               <rect x="3" y="14" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.6" />
               <rect x="14" y="14" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.6" />
             </svg>
-            <svg v-else-if="item.icon === 'profile'" viewBox="0 0 24 24" fill="none">
-              <circle cx="12" cy="8" r="4" stroke="currentColor" stroke-width="1.6" />
-              <path d="M4 21v-1a8 8 0 0116 0v1" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+            <svg v-else-if="item.icon === 'lobby'" viewBox="0 0 24 24" fill="none">
+              <!-- 门 / 大厅抽象：拱门 + 入场 -->
+              <path
+                d="M4 21h16M4 21V9a3 3 0 013-3h10a3 3 0 013 3v12"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+              />
+              <path
+                d="M9 21v-5a3 3 0 013-3 3 3 0 013 3v5"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+              <circle cx="12" cy="9" r="1" fill="currentColor" />
             </svg>
           </span>
           <span class="nav-label">{{ item.label }}</span>

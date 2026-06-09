@@ -13,6 +13,8 @@
  * PATCH  /api/projects/:id      修改（鉴权：owner）
  * DELETE /api/projects/:id      硬删除（ON DELETE CASCADE）
  *
+ * GET    /api/lobby/projects    实验大厅：列所有 status='published' 的项目
+ *
  * POST   /api/projects/:id/runs                       创建 run
  * GET    /api/projects/:id/runs                       列 run
  * GET    /api/projects/:id/runs/:rid                  单个
@@ -43,6 +45,7 @@ import { projectsRoute } from './routes/projects.js'
 import { materialsRoute } from './routes/materials.js'
 import { chatRoute } from './routes/chat.js'
 import { runsRoute } from './routes/runs.js'
+import { lobbyRoute } from './routes/lobby.js'
 
 const app = new Hono()
 
@@ -75,6 +78,9 @@ app.route('/api/auth', authRoute)
 
 // 业务：projects CRUD（v0.3.0+；受 requireUser 保护）
 app.route('/api/projects', projectsRoute)
+
+// 业务：实验大厅 —— 跨用户列已发布项目（v0.3.1+）
+app.route('/api/lobby', lobbyRoute)
 
 // 业务：materials CRUD（v0.3.0+；嵌套在 /api/projects/:id/materials）
 // 注意：Hono 嵌套挂载 — chatRoute/materialsRoute/runsRoute 都在 '/api/projects/:id/...' 下
@@ -113,6 +119,7 @@ app.get('/api/v1/info', (c) =>
       auth: 'POST /api/auth/register, POST /api/auth/login, GET /api/auth/me',
       projects:
         'GET /api/projects, POST /api/projects, GET /api/projects/:id, PATCH /api/projects/:id, DELETE /api/projects/:id',
+      lobby: 'GET /api/lobby/projects',
       materials:
         'GET /api/projects/:id/materials, POST /api/projects/:id/materials (multipart), GET /api/projects/:id/materials/:mid, GET /api/projects/:id/materials/:mid/file, DELETE /api/projects/:id/materials/:mid',
       chat:
