@@ -27,7 +27,7 @@ const formError = ref<string>('')
 const submitting = computed(() => auth.initializing)
 const redirectTo = computed<string>(() => {
   const r = route.query['redirect'] ?? route.query['next']
-  return typeof r === 'string' ? r : '/projects'
+  return typeof r === 'string' ? r : '/lobby'
 })
 
 function validate(): boolean {
@@ -154,17 +154,14 @@ async function onSubmit() {
 </template>
 
 <style scoped>
-/* ===== 外层全屏居中 ===== */
+/* ===== 外层全屏居中（v0.3.1+ 走 AppShell，不再自己全屏） ===== */
 .auth-shell {
-  min-height: 100vh;
+  /* 在 AppShell 内由 .main-inner 居中，自己只负责卡片宽度 + 垂直堆叠 */
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: var(--space-6) var(--space-4);
-  background: var(--bg-0);
-  background-image: var(--grid-line), var(--grad-mesh);
-  background-size: var(--grid-line-size), 100% 100%;
-  background-attachment: fixed;
+  width: 100%;
+  padding: var(--space-6) 0;
 }
 
 /* ===== 中间卡片窗口 ===== */

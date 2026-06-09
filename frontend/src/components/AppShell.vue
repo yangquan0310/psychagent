@@ -20,6 +20,10 @@ const router = useRouter()
 const auth = useAuthStore()
 
 const isPublic = computed<boolean>(() => Boolean(route.meta['public']))
+const isFullscreen = computed<boolean>(
+  // v0.3.1+：公开 + 全屏路由（被试端 /runs/new /v2-demo）—— 走 AppShell 但不渲染 sidebar
+  () => isPublic.value && Boolean(route.meta['fullscreen']),
+)
 
 /* ============ 侧边栏折叠状态（localStorage 记忆） ============ */
 const COLLAPSE_KEY = 'shell:sidebar-collapsed'
@@ -103,7 +107,7 @@ function onLogout(): void {
 </script>
 
 <template>
-  <div v-if="isPublic" class="public-root">
+  <div v-if="isFullscreen" class="public-root">
     <slot />
   </div>
 

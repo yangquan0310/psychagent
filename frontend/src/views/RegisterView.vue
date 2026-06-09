@@ -176,7 +176,7 @@ async function onSubmit() {
 <style scoped>
 /* ===== 外层全屏居中 ===== */
 .auth-shell {
-  min-height: 100vh;
+  min-height: auto;
   display: flex;
   align-items: center;
   justify-content: center;
