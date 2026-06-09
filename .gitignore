@@ -58,14 +58,19 @@ node_modules/        # 已有，但显式列出以明示
 # 白名单：项目级沉淀进 git（v0.1.1 引入）
 #   - skills/psych-experiment/  心理学实验相关 skill
 #   - AGENTS.md                  项目级 agent 行为规范（覆盖 Nous Research 默认）
-#   - USER.md                    项目级用户画像（覆盖 Nous Research 默认）
+#   - SOUL.md                    项目级用户画像（覆盖 Nous Research 默认）
 #
 # 当前白名单路径下还没文件——是为未来项目级沉淀预留
 .hermes/*
 !.hermes/.gitkeep
+!.hermes/config.yaml
+!.hermes/state.db
+!.hermes/kanban.db
+!.hermes/response_store.db
+!.hermes/gateway_state.json
 !.hermes/skills/psych-experiment/
 !.hermes/AGENTS.md
-!.hermes/USER.md
+!.hermes/SOUL.md
 !.hermes/memories/
 
 # ---- Misc ----
