@@ -84,14 +84,32 @@ export interface ProjectRow {
 
 /** materials 表行 */
 export interface MaterialRow {
- id: string
- project_id: string
- kind: 'text' | 'image' | 'audio' | 'video' | 'json'
- name: string
- content: string | null
- file_path: string | null
- meta: Record<string, unknown>
- created_at: Date
+  id: string
+  project_id: string
+  kind: 'text' | 'image' | 'audio' | 'video' | 'json'
+  name: string
+  content: string | null
+  /**
+   * v0.3.1-：指向文件路径（已弃用，新数据走 data BYTEA）
+   * v0.3.2+：nullable 保留兼容
+   */
+  file_path: string | null
+  /**
+   * v0.3.2+：MIME type（'image/png' / 'audio/mp3' 等），与 data BYTEA 配对
+   */
+  content_type: string | null
+  /**
+   * v0.3.2+：二进制内容（图片/音频/视频/JSON 等）
+   *   - 不超过 10MB（性能考虑）
+   *   - text 类型仍走 content TEXT
+   */
+  data: Buffer | null
+  /**
+   * v0.3.2+：data 字节数（用 size_bytes 而不是 LENGTH(data) 是为了查询性能）
+   */
+  size_bytes: number | null
+  meta: Record<string, unknown>
+  created_at: Date
 }
 
 /** JWT 载荷 —— 放在 Hono context 上的 'user' 变量 */
@@ -144,6 +162,41 @@ export interface RunRow {
   status: 'active' | 'completed' | 'abandoned' | 'error'
   started_at: Date
   ended_at: Date | null
+}
+
+/** app_versions 表行（v0.3.2+） */
+export interface AppVersionRow {
+  id: string
+  app_id: string
+  version: number
+  /**
+   * v0.3.1-：JS bundle 字符串
+   * v0.3.2+：nullable 保留兼容，新数据走 program_html
+   */
+  program_js: string | null
+  /**
+   * v0.3.2+：完整 HTML 文档（sandbox 直接渲染）
+   *   - data-in-db 架构定型
+   *   - 与 program_js 二选一
+   */
+  program_html: string | null
+  /**
+   * v0.3.2+：program_html 的 sha256（用于去重 / 版本对比 / 缓存）
+   */
+  program_hash: string | null
+  /**
+   * v0.3.2+：program_html 字节数（监控 / 配额）
+   */
+  program_size_bytes: number | null
+  /**
+   * v0.3.2+：program 引用的 assets 列表（图片/音频/CSS 等）
+   *   - 与 program_html 配套
+   *   - 业务上传素材走 materials 表，program_assets 是引用清单
+   */
+  program_assets: Record<string, unknown> | null
+  manifest: Record<string, unknown>
+  source_chat_id: string | null
+  created_at: Date
 }
 
 /** run_events 表行 —— 运行期事件流（点击/翻页/AI 调用/网络异常...） */
