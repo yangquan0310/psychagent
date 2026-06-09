@@ -3,6 +3,79 @@
 > 记录项目层级的重大变更：架构、prompt 模板、模型选择、数据 schema、伦理边界、Agent 人格。
 > 跟 git commit 不同 —— CHANGELOG 面向"读历史的人"而不是"看 diff 的人"。
 
+## [未发布] → v0.3.2 修复集
+
+**v0.3.2 alpha 真跑被试端撞到的 5 个真问题**（一次完整 e2e 测试暴露）。
+全部在 `alpha` 分支累积，**未推 origin**；走完三关（审核-修复 / 内部测试 / 开发者验收）后再晋升 beta。
+
+### 为什么改
+
+v0.3.2 引入了"所有业务数据走 postgres"架构（`app_versions.program_html` TEXT 列、`materials` BYTEA），
+alpha 阶段首次端到端跑通：研究者在 chatTab 让 hermes 生成 BFI-44 → publish → 被试从 lobby 进 /runs/new。
+表面上跑通了，深处一堆隐藏问题：
+
+1. **hermes 输出了"残壳 HTML"** —— 109 字节的 `<!DOCTYPE html><html><head><script src=...jspsych></script></head><body></body></html>`，iframe 加载后啥也不做，被试看 3 秒空白被父组件兜底判 abandoned
+2. **sandbox iframe 里的 jsPsych 全局 API 没挂到 window** —— var 声明 `initJsPsych` 在 script scope 不挂 window，program.js 顶层 `const jsPsych = initJsPsych(...)` ReferenceError
+3. **jsPsych UMD inline 路径踩了 3 个 UMD 坑**（class vs instance / IIFE hoist / 全局未挂 window），inline 替换方案整体撤回
+4. **被试端没看到 jsPsych 跑** —— 41 个 abandoned runs，`run_events` 数量是 0（说明 v2 残壳 HTML 一次事件都没产生）
+5. **draft app 默认不进 lobby** —— 新建项目要研究者手动 PATCH status=published 才行，UX 不友好但功能正常
+
+### 新增
+
+- **`backend/src/services/programHtmlValidator.ts`**（v0.3.2+，独立模块）：
+  - 6 条最小可运行性规则（≥200 字节 / HTML 文档 / 含 `<script>` / 含 `initJsPsych(` / 含 `jsPsych.run(` / 引用 jsPsych 库）
+  - 返回结构化 `{ ok, reason, details }`，publish 路由把 `not runnable` 错归到 400
+  - 与 `.hermes/skills/psychology-experiments/SKILL.md` 的 "v0.3.2+ 输出契约" 一一对应
+- **`backend/src/services/__smoke_validator.ts`** + `pnpm --filter backend smoke` 脚本：
+  - 10 个 case 覆盖残壳 / 完整 / 空 / 只有 initJsPsych 没 run / 纯 JS / 太短 / 内联 UMD / 无 script / 兜底写法 / 假 initJsPsych
+  - 未来接 vitest 时本文件直接迁成 `*.test.ts`
+- **`backend/e2e/*.sh`**：4 个端到端回归脚本（happy path / bad path / app-versions/program / run+data 落库）+ 1 个 draft app publish 助手
+  - 覆盖 publish 契约、run 创建、events/data 落库完整链路
+  - 不依赖正式测试框架（v0.4.x 计划接 vitest）
+- **`.hermes/skills/psychology-experiments/SKILL.md`**：
+  - 新增 "v0.3.2+ 输出契约" 章节：硬约束 + 最小可运行 HTML 模板 + 反面教材
+  - 主推 **unpkg CDN**（PsychAgent sandbox CSP 允许 https: 外部脚本），本地 `libs/` 降级为"离线分发"专用
+  - 插件表把 CDN URL 作为主列、本地路径作为副列
+
+### 变更
+
+- **`backend/src/services/appVersionService.ts`**：
+  - `publishVersion` 在大小校验后调用 `validateProgramHtml(effectiveHtml)`，不满足抛 `program_html not runnable: <reason> — <details>`
+- **`backend/src/routes/apps.ts`**：
+  - publish 路由把 `not runnable` 错归到 **400**（用户可修复，frontend 显示具体原因让 hermes 下一轮修）
+- **`frontend/src/runtime/postMessage.ts`**（关键回退）：
+  - **撤掉 `inlineJsPsychAssets` 的实际替换逻辑**（保留为 no-op 占位 + 注释），sandbox iframe 直接 fetch unpkg CDN
+  - CSP（HTML 路径下）已允许 `https:` 外部脚本，无需其他改动
+  - `jsPsychAssets.ts` 文件保留（`needsJsPsychInline` 等），等 v0.4.x 接入 `frontend/public/jspsych-assets/` 本地库镜像时复用
+- **`backend/src/routes/appVersions.ts`** / **`apps.ts`**：未改（已有的 owner / published 鉴权逻辑覆盖得当）
+- **`.hermes/skills/psychology-experiments/references/{cdn-vs-local,bulk-cdn-to-local-migration}.md`**：
+  - 顶部加 "v0.3.2+ PsychAgent 平台分流说明"，标明 reference 内容仅适用于"线下分发"场景（容器内 bind mount 的 symlink 文件，不进 git）
+
+### 已知问题 / 限制（留给 v0.4.x+ 修）
+
+- **jsPsych UMD inline 方案撤回** —— v0.4.x 计划把 jsPsych + plugins 镜像到 `frontend/public/jspsych-assets/`，sandbox 走相对路径；CDN 仍作为"被试 IP 在国内慢"场景的兜底
+- **hermes 不看 attachments 里的 `validation_error`** —— 即便 validator 给了精确 reason，hermes 模型下一轮 prompt 里也看不到（hermes 只看 messages.content，不看 attachments）。本次没做"validator 报错自动回灌"链路
+- **`api/app-versions/:id/program` 公开读权限未放开** —— 非 owner 即便 app+project 都 published，仍然 401（被试端 ParticipantView 用 apiFetch 自动带 token 所以现状没坏，admin / 分享链接场景会卡）
+- **`backend/src/services/programValidator.ts`（preview 校验，**不是** publish validator）**：用 `new Function('r','material', src)` 编译，对 `Unexpected token 'X'` 不给精确 line:col（V8 短 body 不报位置）—— hermes 调试体验差，但本次不改（你打算慢慢调教 hermes）
+- **CHANGELOG 里 reference 文件的修改未提交**：reference 文件是 hermes 容器内 bind mount 的 symlink，不在 git 仓库；要让 reference 也固化进 git 需要在 `.hermes/skills/psychology-experiments/references/` 下创建真实 md 文件
+
+### 升级指引
+
+alpha 分支累积了 5 个 commit，开发者本地拉取后：
+```bash
+docker compose restart dev  # tsx watch 不会自动捡新增模块（已知坑）
+```
+Hermes skill 改动通过 bind mount 自动生效（**无需**重启 hermes 容器）。
+
+### 规划（v0.3.2 → beta 候选）
+
+- [ ] 走 alpha → beta 三关（审核-修复 → 内部测试 → 开发者验收）
+- [ ] `docs/architecture-review-v0.3.2.md` —— 把这次撞到的 5 个真问题记入审核报告作为 blocker 列表
+- [ ] `docs/feedback/v0.3.2-pre-beta.md` —— 内部测试 + 开发者验收留痕
+- [ ] 验证 hermes 起新对话重生成 HTML 是否遵守"输出契约"（不遵守则说明本地 ollama 模型对硬约束不敏感，需要 retry 链路或更细的 prompt）
+
+---
+
 ## [未发布] → v0.3.1 候选
 
 **实验大厅 + 工作台卡片化**（feature 分支 `feature/frontend-lobby-and-cards`）。
