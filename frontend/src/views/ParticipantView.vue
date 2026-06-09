@@ -447,6 +447,7 @@ function goLogin() {
 .participant__runtime {
   display: flex;
   flex-direction: column;
+  align-items: center;     /* v0.3.2+：被试端 iframe 800x600 居中 */
   gap: 1rem;
 }
 .participant__program-source {

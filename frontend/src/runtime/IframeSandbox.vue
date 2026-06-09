@@ -379,11 +379,25 @@ if (import.meta.env.MODE !== 'production' && typeof window !== 'undefined') {
 </template>
 
 <style scoped>
+/**
+ * v0.3.2+：被试端（subject 模式）固定 800x600 居中。
+ * 原因：jsPsych 8.x 的设计目标是 800x600（jsPsych 标准 viewport），
+ *       浏览器窗口变化时实验页面不缩放、不移动，保证被试体验稳定。
+ *       屏幕过小（< 800x600）时退化为 100% 自适应（保留最小可用性）。
+ */
 .sandbox {
-  display: grid;
-  grid-template-columns: 1fr 320px;
-  gap: 1rem;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
   min-height: 480px;
+  padding: 1rem;
+  box-sizing: border-box;
+}
+.sandbox--subject .sandbox__frame-wrap {
+  width: 800px;
+  height: 600px;
+  max-width: 100%;
+  max-height: 100%;
 }
 .sandbox__frame-wrap {
   background: #fff;
@@ -399,6 +413,15 @@ if (import.meta.env.MODE !== 'production' && typeof window !== 'undefined') {
   border: 0;
   display: block;
   background: #fff;
+}
+.sandbox--researcher {
+  display: grid;
+  grid-template-columns: 1fr 320px;
+  gap: 1rem;
+}
+.sandbox--researcher .sandbox__frame-wrap {
+  width: auto;
+  height: auto;
 }
 .sandbox__panel {
   background: #f6f8fa;
