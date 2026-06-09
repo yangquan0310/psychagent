@@ -27,6 +27,10 @@
 
 ## 架构
 
+> 📌 **v0.3.2 架构定型**（应用与数据分离）：完整架构决策、卷布局、容器访问矩阵见 **[`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md)**。
+>
+> **简版**：所有业务数据（被试作答、materials 二进制、app_versions.program_html）走 **postgres**。应用 = frontend / backend / hermes / ollama / postgres 5 容器 + 命名卷。dev 用 bind mount，prod 用命名卷/服务器挂载点。
+
 ```
                             用户端（被试 / 研究者）            管理员端（运维）
                               ┌──────────────┐                ┌──────────────┐
