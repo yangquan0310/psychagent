@@ -92,8 +92,10 @@ const activePath = computed<string>(() => route.path)
 
 const breadcrumb = computed<string>(() => {
   const map: Record<string, string> = {
-    '/projects': '我的项目',
+    '/projects': '工作台',
     '/lobby': '实验大厅',
+    '/login': '登陆',
+    '/register': '注册',
   }
   if (map[route.path]) return map[route.path]
   if (route.path.startsWith('/projects/')) return '项目工作台'
