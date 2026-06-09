@@ -42,6 +42,14 @@ coverage/
 .nyc_output/
 *.lcov
 
+# ---- Agent runtime / IDE caches (宿主机污染，AGENTS.md 容器优先) ----
+# 不在宿主机跑 pnpm install / npm install / pnpm dev —— 一律在容器内
+node_modules/        # 已有，但显式列出以明示
+.worktrees/          # git worktree in-repo 元数据（git 自动管理，无需 ignore，但显式列出以明示）
+
+# 注：.mavis/、plans/、.opencode/ 都是运行时工作目录（mavis / mavis-team / opencode IDE 自身状态），
+#     不 ignore —— 这些是 agent/IDE 自身状态，ignore 会导致读写失败。
+
 # ---- Hermes Agent runtime ----
 # .hermes/ 是 Nous Research Hermes Agent 的 bind mount 持久化点
 # + 项目级 agent 沉淀的存放地
