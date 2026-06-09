@@ -65,6 +65,10 @@ services:
       - HERMES_URL=http://hermes:8642
       - HERMES_PORT=8642
       - HOST=0.0.0.0
+      # 业务：materials 上传目录（与 /workspace/uploads bind mount 对齐）
+      - UPLOAD_DIR=/workspace/uploads
+      # 业务：JWT 签名密钥（dev 期硬编码占位即可；prod 必须 .env 注入强随机串）
+      - JWT_SECRET=dev-only-insecure-user-jwt-secret-change-me
     command: >
       sh -c "
         corepack enable &&
@@ -128,10 +132,10 @@ services:
       - POSTGRES_DB=${POSTGRES_DB}
       - POSTGRES_USER=${POSTGRES_USER}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
- volumes:
- - postgres-data:/var/lib/postgresql/data
- # v0.2.0 demo：容器首次启动时自动跑 schema.sql初始化表+种子数据
- - ./db/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      # v0.2.0 demo：容器首次启动时自动跑 schema.sql初始化表+种子数据
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 5s

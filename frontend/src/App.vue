@@ -1,82 +1,58 @@
 <script setup lang="ts">
-//心理学实验前端 —根组件 +4步状态机
-//流程：'intro' → 'experiments' → 'responding' → 'done'
-//不用 Pinia / Vue Router，单页 + ref即可（demo阶段）
+// 心理学实验前端 — 根组件
+// v0.3.0+：仅做 layout，路由由 vue-router 接管
 
-import { ref } from 'vue'
-import IntroStep from './components/IntroStep.vue'
-import ExperimentsStep from './components/ExperimentsStep.vue'
-import RespondStep from './components/RespondStep.vue'
-import ResultStep from './components/ResultStep.vue'
-import type {
- CreateResponseResponse,
- Experiment,
- Subject,
-} from './api'
+import { RouterView, RouterLink, useRoute } from 'vue-router'
+import { computed } from 'vue'
 
-type StepName = 'intro' | 'experiments' | 'responding' | 'done'
-
-const step = ref<StepName>('intro')
-const subject = ref<Subject | null>(null)
-const experiment = ref<Experiment | null>(null)
-const result = ref<CreateResponseResponse | null>(null)
-
-//——状态机事件 ——
-
-function onSubjectCreated(s: Subject) {
- subject.value = s
- step.value = 'experiments'
-}
-
-function onExperimentSelected(exp: Experiment) {
- experiment.value = exp
- step.value = 'responding'
-}
-
-function onSubmitted(r: CreateResponseResponse) {
- result.value = r
- step.value = 'done'
-}
-
-function reset() {
- step.value = 'experiments'
- experiment.value = null
- result.value = null
-}
+const route = useRoute()
+const isLegacy = computed<boolean>(() => route.name === 'v2-demo')
 </script>
 
 <template>
- <main>
- <IntroStep
- v-if="step === 'intro'"
- :initial-subject="subject"
- @subject-created="onSubjectCreated"
- />
-
- <ExperimentsStep
- v-else-if="step === 'experiments'"
- @select="onExperimentSelected"
- />
-
- <RespondStep
- v-else-if="step === 'responding' && subject && experiment"
- :subject="subject"
- :experiment="experiment"
- @submitted="onSubmitted"
- @reset="reset"
- />
-
- <ResultStep
- v-else-if="step === 'done' && result"
- :result="result"
- @reset="reset"
- />
- </main>
+  <div class="app">
+    <nav class="app__nav" v-if="!isLegacy">
+      <RouterLink to="/" class="brand">experiment-app</RouterLink>
+      <span class="spacer" />
+      <RouterLink to="/v2-demo" class="muted">v0.2.0 demo</RouterLink>
+    </nav>
+    <RouterView />
+  </div>
 </template>
 
-<style scoped>
-main {
- min-height:100vh;
- background: #fafafa;
+<style>
+/* 全局样式 —— minimal */
+html, body, #app {
+  margin: 0;
+  padding: 0;
+  min-height: 100vh;
 }
+body {
+  background: #fafafa;
+  color: #1a1a1a;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+* {
+  box-sizing: border-box;
+}
+</style>
+
+<style scoped>
+.app__nav {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.75rem 1.5rem;
+  background: #fff;
+  border-bottom: 1px solid #d0d7de;
+}
+.brand {
+  font-weight: 600;
+  color: #1a1a1a;
+  text-decoration: none;
+}
+.brand:hover { color: #2563eb; }
+.spacer { flex: 1; }
+.muted { color: #6e7681; text-decoration: none; font-size: 0.9rem; }
+.muted:hover { color: #2563eb; }
 </style>

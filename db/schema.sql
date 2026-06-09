@@ -156,6 +156,7 @@ CREATE INDEX IF NOT EXISTS idx_run_events_run ON run_events(run_id, seq);
 -- =============================================================
 -- 表 10: run_data —— 运行期 key-value 持久化数据（被试作答 / 量表分数等）
 -- 区别于 run_events：run_data 是 final state，events 是过程流
+-- UNIQUE(run_id, key) 让 PUT /data/:key 走 ON CONFLICT upsert
 -- =============================================================
 CREATE TABLE IF NOT EXISTS run_data (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -163,7 +164,8 @@ CREATE TABLE IF NOT EXISTS run_data (
   key TEXT NOT NULL,
   value JSONB,
   meta JSONB DEFAULT '{}'::jsonb,
-  recorded_at TIMESTAMPTZ DEFAULT NOW()
+  recorded_at TIMESTAMPTZ DEFAULT NOW(),
+  UNIQUE(run_id, key)
 );
 CREATE INDEX IF NOT EXISTS idx_run_data_run ON run_data(run_id, key);
 
