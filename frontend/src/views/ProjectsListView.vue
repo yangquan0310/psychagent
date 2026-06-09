@@ -25,6 +25,7 @@ const errorMessage = ref<string>('')
 const showCreate = ref<boolean>(false)
 const newName = ref<string>('')
 const newDescription = ref<string>('')
+const newConsentText = ref<string>('')
 const creating = ref<boolean>(false)
 const createError = ref<string>('')
 
@@ -53,15 +54,23 @@ async function onCreate(): Promise<void> {
     createError.value = '项目名不能为空'
     return
   }
+  // v0.3.1+：知情同意书必填（研究伦理 —— 不在没同意书的情况下采集被试）
+  const consent = newConsentText.value.trim()
+  if (!consent) {
+    createError.value = '请填写知情同意书'
+    return
+  }
   creating.value = true
   try {
     const res = await createProject({
       name,
       description: newDescription.value.trim() || null,
+      consent_text: consent,
     })
     showCreate.value = false
     newName.value = ''
     newDescription.value = ''
+    newConsentText.value = ''
     projects.value = [res.project, ...projects.value]
     void router.push(`/projects/${res.project.id}`)
   } catch (err) {
@@ -115,6 +124,18 @@ onMounted(refresh)
         :disabled="creating"
         rows="2"
         maxlength="2000"
+      />
+      <label for="p-consent">
+        知情同意书 <span class="required-mark">*</span>
+        <span class="field-hint">被试进入实验前必须阅读并勾选。可用换行。</span>
+      </label>
+      <textarea
+        id="p-consent"
+        v-model="newConsentText"
+        :disabled="creating"
+        rows="6"
+        maxlength="20000"
+        required
       />
       <div class="form-actions">
         <Button type="submit" variant="primary" :loading="creating" :disabled="creating">
@@ -180,6 +201,18 @@ h1 {
   font-weight: var(--fw-medium);
   font-size: var(--fs-sm);
   color: var(--text-2);
+}
+.required-mark {
+  color: var(--danger);
+  font-weight: var(--fw-semibold);
+  margin-left: 2px;
+}
+.field-hint {
+  display: block;
+  font-weight: var(--fw-regular);
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  margin-top: 2px;
 }
 .create-form input,
 .create-form textarea {

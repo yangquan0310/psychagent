@@ -68,13 +68,18 @@ export interface UserRow {
 
 /** projects 表行 */
 export interface ProjectRow {
- id: string
- owner_id: string
- name: string
- description: string | null
- status: 'draft' | 'published' | 'archived'
- created_at: Date
- updated_at: Date
+  id: string
+  owner_id: string
+  name: string
+  description: string | null
+  status: 'draft' | 'published' | 'archived'
+  /**
+   * v0.3.1+：知情同意书正文（被试着陆页 /experiments/:id 展示）
+   *  - 可空：历史项目未填，前端显示"未填写"警告
+   */
+  consent_text: string | null
+  created_at: Date
+  updated_at: Date
 }
 
 /** materials 表行 */

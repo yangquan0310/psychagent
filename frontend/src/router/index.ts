@@ -6,6 +6,7 @@
  * - /lobby 实验大厅（跨用户列已发布项目）
  * - /projects 列表（受 auth 守卫）
  * - /projects/:id 详情（tab 容器；4 个 tab 在组件内 ref 状态切换）
+ * - /experiments/:id 实验着陆页（v0.3.1+，项目介绍 + 同意书 + 开始实验，受 auth 守卫）
  * - /runs/new 被试端入口（v0.3.0 iframe runtime，公开）
  * - /v2-demo v0.2.0 兼容 demo（公开）
  * - 默认进入 /projects
@@ -46,10 +47,19 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '实验大厅' },
   },
   {
-    path: '/projects',
-    name: 'projects',
-    component: () => import('@/views/ProjectsListView.vue'),
-    meta: { title: '我的项目' },
+    path: '/projects/:id',
+    name: 'project-detail',
+    component: () => import('@/views/ProjectDetailView.vue'),
+    props: true,
+  },
+  {
+    // v0.3.1+ 实验着陆页：项目介绍 + 知情同意书 + 开始实验按钮
+    // 所有登录用户都从这进（不区分主试/被试，靠业务上下文判定）
+    path: '/experiments/:id',
+    name: 'experiment',
+    component: () => import('@/views/ExperimentView.vue'),
+    props: true,
+    meta: { title: '实验' },
   },
   {
     // 单一路由：项目详情 —— 容器 + 4 个 tab（Overview / Materials / AI 协作 / Danger）

@@ -59,6 +59,7 @@ const loadError = ref<string>('')
 // === Overview 编辑 ===
 const editName = ref<string>('')
 const editDescription = ref<string>('')
+const editConsentText = ref<string>('')
 const editStatus = ref<ProjectStatus>('draft')
 const savingOverview = ref<boolean>(false)
 const overviewError = ref<string>('')
@@ -101,6 +102,7 @@ async function loadProject() {
     project.value = r.project
     editName.value = r.project.name
     editDescription.value = r.project.description ?? ''
+    editConsentText.value = r.project.consent_text ?? ''
     editStatus.value = r.project.status
     // 切到 chat tab 时，chat store 需要知道 active project
     chatStore.setActiveProject(r.project.id)
@@ -255,6 +257,7 @@ async function saveOverview() {
     const r = await patchProject(projectId.value, {
       name: editName.value.trim(),
       description: editDescription.value,
+      consent_text: editConsentText.value.trim() || null,
       status: editStatus.value,
     })
     project.value = r.project
@@ -380,8 +383,25 @@ const canDelete = computed(
                 v-model="editDescription"
                 class="field-input textarea"
                 rows="4"
-                placeholder="研究目的、目标人群……"
+                placeholder="研究目的、目标人群…"
               />
+            </div>
+            <div class="field">
+              <label for="proj-consent" class="field-label">
+                知情同意书
+                <span class="field-hint-inline">被试进入实验前展示，<b>必须</b>勾选才能开始</span>
+              </label>
+              <textarea
+                id="proj-consent"
+                v-model="editConsentText"
+                class="field-input textarea consent-textarea"
+                rows="8"
+                maxlength="20000"
+                placeholder="研究目的、流程、风险、匿名性、撤回方式…&#10;&#10;示例：&#10;本研究为心理学实验，预计耗时 5-10 分钟。&#10;您的作答将匿名存储，仅用于学术研究。&#10;您可以随时撤回作答，撤回后数据将被删除。"
+              />
+              <div v-if="!editConsentText.trim()" class="field-warn">
+                ⚠ 未填写同意书 —— 已发布的项目被试着陆页会显示警告且无法开始实验。
+              </div>
             </div>
             <div class="field">
               <label for="proj-status" class="field-label">状态</label>
@@ -640,6 +660,21 @@ const canDelete = computed(
   box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.16);
 }
 .field-error { font-size: var(--fs-xs); color: var(--danger); }
+.field-hint-inline {
+  display: inline;
+  font-weight: var(--fw-regular);
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+  margin-left: var(--space-2);
+}
+.field-warn {
+  font-size: var(--fs-xs);
+  color: var(--warning);
+}
+.consent-textarea {
+  font-family: var(--font-sans);
+  line-height: var(--lh-normal);
+}
 .form-foot { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-2); }
 
 /* Materials */

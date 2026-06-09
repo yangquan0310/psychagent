@@ -44,12 +44,11 @@ function enterExperiment(p: LobbyProject): void {
     // 缺 published app，不让进
     return
   }
+  // v0.3.1+：先跳到 /experiments/:id（实验着陆页：项目介绍 + 同意书）
+  // 勾选同意后再从 ExperimentView 跳到 /runs/new
   void router.push({
-    name: 'run-new',
-    query: {
-      project: p.id,
-      app_version: p.current_app_version_id,
-    },
+    name: 'experiment',
+    params: { id: p.id },
   })
 }
 
@@ -83,7 +82,7 @@ onMounted(refresh)
         :disabled="!p.current_app_version_id"
         :primary-action="{
           label: '进入实验',
-          to: `/runs/new?project=${p.id}&app_version=${p.current_app_version_id ?? ''}`,
+          to: `/experiments/${p.id}`,
         }"
         @click="enterExperiment(p)"
       />

@@ -9,6 +9,7 @@
  * 业务约束：
  * - name 必填 + trim 后非空
  * - description 可选
+ * - consent_text 可选（v0.3.1+：知情同意书正文，前端 ExperimentView 展示）
  * - status 可选（'draft' | 'published' | 'archived'），PATCH 时校验
  * - 删除是硬删除（不返回内容），materials 走 ON DELETE CASCADE
  */
@@ -29,6 +30,12 @@ type ValidStatus = (typeof VALID_STATUS)[number]
 
 const NAME_MAX = 200
 const DESCRIPTION_MAX = 2000
+/**
+ * v0.3.1+：知情同意书正文上限
+ *  - 比 description (2000) 高一档：同意书通常 1000~5000 字符
+ *  - 不存被试勾选状态（勾选走前端 session 状态，不入库，避免把 PII 落库）
+ */
+const CONSENT_TEXT_MAX = 20_000
 
 // ---------- 通用：UUID 校验 ----------
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -42,7 +49,7 @@ function isUuid(s: string): boolean {
 projectsRoute.get('/', async (c) => {
   const ctx = getUser(c)
   const result = await pool.query<ProjectRow>(
-    `SELECT id, owner_id, name, description, status, created_at, updated_at
+    `SELECT id, owner_id, name, description, status, consent_text, created_at, updated_at
      FROM projects
      WHERE owner_id = $1
      ORDER BY created_at DESC`,
@@ -57,6 +64,7 @@ projectsRoute.get('/', async (c) => {
 interface CreateBody {
   name?: unknown
   description?: unknown
+  consent_text?: unknown
   status?: unknown
 }
 
@@ -99,6 +107,25 @@ projectsRoute.post('/', async (c) => {
     description = body.description
   }
 
+  // v0.3.1+：知情同意书（v0.3.1 阶段前端表单必填，但后端不强制，
+  //   允许老 API 不传 consent_text 创建项目，前端用 PATCH 补填）
+  let consentText: string | null = null
+  if (body.consent_text !== undefined && body.consent_text !== null) {
+    if (typeof body.consent_text !== 'string') {
+      return c.json(
+        { error: 'Bad Request', message: 'consent_text must be a string or null' },
+        400,
+      )
+    }
+    if (body.consent_text.length > CONSENT_TEXT_MAX) {
+      return c.json(
+        { error: 'Bad Request', message: `consent_text too long (max ${CONSENT_TEXT_MAX})` },
+        400,
+      )
+    }
+    consentText = body.consent_text
+  }
+
   let status: ValidStatus = 'draft'
   if (body.status !== undefined) {
     if (typeof body.status !== 'string' || !VALID_STATUS.includes(body.status as ValidStatus)) {
@@ -112,10 +139,10 @@ projectsRoute.post('/', async (c) => {
 
   // ---------- 2) 插 project 行（owner_id = ctx.id） ----------
   const result = await pool.query<ProjectRow>(
-    `INSERT INTO projects (owner_id, name, description, status)
-     VALUES ($1, $2, $3, $4)
-     RETURNING id, owner_id, name, description, status, created_at, updated_at`,
-    [ctx.id, name, description, status],
+    `INSERT INTO projects (owner_id, name, description, consent_text, status)
+     VALUES ($1, $2, $3, $4, $5)
+     RETURNING id, owner_id, name, description, status, consent_text, created_at, updated_at`,
+    [ctx.id, name, description, consentText, status],
   )
   if (result.rowCount !== 1 || !result.rows[0]) {
     return c.json(
@@ -137,7 +164,7 @@ projectsRoute.get('/:id', async (c) => {
   }
 
   const result = await pool.query<ProjectRow>(
-    `SELECT id, owner_id, name, description, status, created_at, updated_at
+    `SELECT id, owner_id, name, description, status, consent_text, created_at, updated_at
      FROM projects
      WHERE id = $1`,
     [id],
@@ -159,6 +186,7 @@ projectsRoute.get('/:id', async (c) => {
 interface PatchBody {
   name?: unknown
   description?: unknown
+  consent_text?: unknown
   status?: unknown
 }
 
@@ -215,6 +243,27 @@ projectsRoute.patch('/:id', async (c) => {
     sets.push(`description = $${params.length}`)
   }
 
+  // v0.3.1+：知情同意书（PATCH 接受 string 或 null —— 显式 null = 清空）
+  if (body.consent_text !== undefined) {
+    if (body.consent_text === null) {
+      params.push(null)
+    } else if (typeof body.consent_text === 'string') {
+      if (body.consent_text.length > CONSENT_TEXT_MAX) {
+        return c.json(
+          { error: 'Bad Request', message: `consent_text too long (max ${CONSENT_TEXT_MAX})` },
+          400,
+        )
+      }
+      params.push(body.consent_text)
+    } else {
+      return c.json(
+        { error: 'Bad Request', message: 'consent_text must be a string or null' },
+        400,
+      )
+    }
+    sets.push(`consent_text = $${params.length}`)
+  }
+
   if (body.status !== undefined) {
     if (typeof body.status !== 'string' || !VALID_STATUS.includes(body.status as ValidStatus)) {
       return c.json(
@@ -241,7 +290,7 @@ projectsRoute.patch('/:id', async (c) => {
        SET ${sets.join(', ')}
      WHERE id = $${params.length - 1}
        AND owner_id = $${params.length}
-     RETURNING id, owner_id, name, description, status, created_at, updated_at
+     RETURNING id, owner_id, name, description, status, consent_text, created_at, updated_at
   `
 
   const result = await pool.query<ProjectRow>(sql, params)

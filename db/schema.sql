@@ -38,6 +38,11 @@ CREATE TABLE IF NOT EXISTS projects (
   name TEXT NOT NULL,
   description TEXT,
   status TEXT DEFAULT 'draft' CHECK (status IN ('draft','published','archived')),
+  -- v0.3.1+：知情同意书正文（被试着陆页 /experiments/:id 展示）
+  --   - 可空（历史项目没填，前端展示"未填写"警告，不让被试进）
+  --   - 长度上限 20000 字符（与 description 一档）
+  --   - 不存被试勾选状态（勾选走前端 session 状态，不入库，避免把 PII 落库）
+  consent_text TEXT,
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
