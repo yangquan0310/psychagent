@@ -1,16 +1,21 @@
 /// <reference types="vite/client" />
 
-interface ImportMetaEnv {
-  readonly VITE_API_BASE_URL: string
-  readonly VITE_HERMES_URL: string
+// Vite virtual module 类型声明（jsPsych 本地化用）
+// 这些 ID 由 frontend/vite.config.ts 的 jsPsychResolve 插件
+// 在 resolveId + load 阶段提供字符串 bundle。
+//
+// 编译期 inline：调用方拿到的是 jsPsych / survey-likert 全文 UMD 字符串。
+declare module 'virtual:jspsych-umd' {
+  const source: string
+  export default source
 }
 
-interface ImportMeta {
-  readonly env: ImportMetaEnv
+declare module 'virtual:jspsych-survey-likert-umd' {
+  const source: string
+  export default source
 }
 
-declare module '*.vue' {
-  import type { DefineComponent } from 'vue'
-  const component: DefineComponent<{}, {}, any>
-  export default component
+declare module 'virtual:jspsych-css' {
+  const source: string
+  export default source
 }

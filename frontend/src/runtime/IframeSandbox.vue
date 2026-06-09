@@ -15,7 +15,7 @@
 
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
-  buildSandboxSrcdoc,
+  buildSandboxSrcdocWithAssets,
   isOriginAllowed,
   MAX_DATA_KEY_CHARS,
   MAX_DATA_VALUE_BYTES,
@@ -278,16 +278,16 @@ defineExpose({ postDataGet, postDataSet, postEvent, postRunStatus, getStatus: ()
 
 let srcdocCache: string | null = null
 
-function buildSrcDoc(): string {
+async function buildSrcDoc(): Promise<string> {
   if (srcdocCache) return srcdocCache
-  srcdocCache = buildSandboxSrcdoc(props.programJs, props.parentOrigin)
+  srcdocCache = await buildSandboxSrcdocWithAssets(props.programJs, props.parentOrigin)
   return srcdocCache
 }
 
-onMounted(() => {
+onMounted(async () => {
   window.addEventListener('message', handleMessage)
   if (iframeEl.value) {
-    iframeEl.value.srcdoc = buildSrcDoc()
+    iframeEl.value.srcdoc = await buildSrcDoc()
   }
 })
 
@@ -298,11 +298,11 @@ onBeforeUnmount(() => {
 // program.js 改了重新加载 iframe
 watch(
   () => props.programJs,
-  () => {
+  async () => {
     srcdocCache = null
     if (iframeEl.value) {
       setStatus('loading')
-      iframeEl.value.srcdoc = buildSrcDoc()
+      iframeEl.value.srcdoc = await buildSrcDoc()
     }
   },
 )

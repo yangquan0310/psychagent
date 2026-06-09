@@ -137,6 +137,8 @@ export const MAX_PROGRAM_CHARS = 200_000
  * 但 sandbox 仍只允许脚本执行（不 allow-same-origin），不接触父 origin，
  * 且 host API（dataSet / event）走 postMessage + 严格 origin 校验。
  */
+import { loadJsPsychBundle, needsJsPsychInline } from './jsPsychAssets'
+
 export function isHtmlProgram(programJs: string): boolean {
   const trimmed = programJs.trimStart()
   if (trimmed.length === 0) return false
@@ -351,6 +353,65 @@ export function buildSandboxSrcdoc(
 }
 
 /**
+ * v0.3.1+ 异步版本：sandbox 渲染前先 await 一次 jsPsych 资源（fetch /jspsych-assets/...）
+ * 如果 programJs 引用了 jsPsych CDN，则**同步 inline** 进 srcdoc，
+ * 避免 sandbox iframe 走 unpkg/jsdelivr 等慢网络。
+ */
+export async function buildSandboxSrcdocWithAssets(
+  programJs: string,
+  parentOrigin: string,
+): Promise<string> {
+  let srcdoc = buildSandboxSrcdoc(programJs, parentOrigin)
+  if (isHtmlProgram(programJs) && needsJsPsychInline(programJs)) {
+    try {
+      const bundle = await loadJsPsychBundle()
+      srcdoc = inlineJsPsychAssets(srcdoc, bundle)
+    } catch (err) {
+      console.warn('[buildSandboxSrcdocWithAssets] failed to load jsPsych assets:', err)
+      // 降级：保持原 srcdoc（仍走 unpkg）
+    }
+  }
+  return srcdoc
+}
+
+/**
+ * 把 hermes 输出中引用的 jsPsych CDN 资源替换为**已加载的本地字符串**。
+ * bundle 来自 loadJsPsychBundle() 异步结果。
+ */
+function inlineJsPsychAssets(
+  html: string,
+  bundle: { js: string; surveyLikert: string; css: string },
+): string {
+  let out = html
+  // 1) <script src="https://unpkg.com/jspsych..."> → <script>{bundle.js}</script>
+  out = out.replace(
+    /<script\b([^>]*)\bsrc\s*=\s*["']https?:\/\/(?:unpkg\.com|cdn\.jsdelivr\.net|cdnjs\.cloudflare\.com)[^"']*jspsych[^"']*["']([^>]*)>\s*<\/script>/gi,
+    () => wrapScript(bundle.js),
+  )
+  // 2) <script src="...plugin-survey-likert..."> → 内联 plugin
+  out = out.replace(
+    /<script\b([^>]*)\bsrc\s*=\s*["']https?:\/\/(?:unpkg\.com|cdn\.jsdelivr\.net|cdnjs\.cloudflare\.com)[^"']*plugin-survey-likert[^"']*["']([^>]*)>\s*<\/script>/gi,
+    () => wrapScript(bundle.surveyLikert),
+  )
+  // 3) <link rel="stylesheet" href="...jspsych.css"> → <style>{bundle.css}</style>
+  out = out.replace(
+    /<link\b([^>]*)\bhref\s*=\s*["']https?:\/\/(?:unpkg\.com|cdn\.jsdelivr\.net|cdnjs\.cloudflare\.com)[^"']*jspsych[^"']*\.css["']([^>]*)\/?>/gi,
+    () => wrapStyle(bundle.css),
+  )
+  return out
+}
+
+function wrapScript(js: string): string {
+  const safe = js.replace(/<\/script/gi, '<\\/script')
+  return `<script>${safe}</script>`
+}
+
+function wrapStyle(css: string): string {
+  const safe = css.replace(/<\/style/gi, '<\\/style')
+  return `<style>${safe}</style>`
+}
+
+/**
  * 纯 JS 路径：把 programJs 当 JS 字符串嵌入 <script>，
  * 配合 IFRAME_GUARD_JS 用 indirect eval 跑 + 注入 window.psychHost。
  *
@@ -412,6 +473,14 @@ function buildHtmlSandboxSrcdoc(
   const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https:; style-src 'unsafe-inline' https:; img-src data: https:; font-src data: https:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';">`
 
   let doc = programJs
+
+  // 0) v0.3.1+：把 hermes 引用的 jsPsych CDN 资源替换为内联字符串
+  //   （避免 sandbox iframe 走 unpkg/jsdelivr 等慢网络）
+  //   —— 这里只标记，async 替换在 buildSandboxSrcdocWithAssets 做
+  if (needsJsPsychInline(doc)) {
+    // 不在这里 inline（同步函数里 fetch 不可用）
+    // buildSandboxSrcdocWithAssets 会先 await loadJsPsychBundle 再替换
+  }
 
   // 1) 注入 CSP meta 到 <head>（如果存在）；如果不存在则 wrap 一层
   const headOpenMatch = doc.match(/<head[^>]*>/i)
