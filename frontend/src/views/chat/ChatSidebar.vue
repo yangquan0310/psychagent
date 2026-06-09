@@ -4,10 +4,13 @@
  *  - 点击切换 active session
  *  - "新会话"按钮 → createSession
  *  - 显示 created_at + 消息数（消息数从 store 已加载的缓存推算，未加载则 ?）
+ *
+ * 会话切换走 store 状态（不跳路由），原因：
+ *  - 项目详情页的 4 个 tab 走组件内 ref 状态，不嵌套子路由（见 ProjectDetailView 注释）
+ *  - 之前 router.push(`/projects/<id>/chat/<sessionId>`) 没有对应路由，命中 404 → "页面不存在"
  */
 
 import { computed, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
 
 import { useChatStore } from '@/stores/chat'
 
@@ -16,7 +19,6 @@ const props = defineProps<{
 }>()
 
 const chatStore = useChatStore()
-const router = useRouter()
 const creating = ref<boolean>(false)
 const createError = ref<string>('')
 
@@ -47,7 +49,6 @@ function formatTime(iso: string): string {
 
 async function onSelect(sessionId: string): Promise<void> {
   await chatStore.selectSession(sessionId)
-  void router.push(`/projects/${props.projectId}/chat/${sessionId}`)
 }
 
 async function onCreate(): Promise<void> {
@@ -57,7 +58,7 @@ async function onCreate(): Promise<void> {
   try {
     const created = await chatStore.createSession(props.projectId)
     if (created) {
-      void router.push(`/projects/${props.projectId}/chat/${created.id}`)
+      await chatStore.selectSession(created.id)
     }
   } catch {
     createError.value = chatStore.lastError

@@ -3,9 +3,8 @@
  * ChatTabView —— "AI 协作" tab 容器
  * 布局：左侧 session 列表（ChatSidebar）+ 主区（消息列表 + 发送框 + 程序预览）
  *
- * 进入逻辑：
- * - 如果 URL 带 :sessionId → 选中那个 session
- * - 否则用 store.activeSessionId；若没有则显示空状态
+ * 会话切换走 store 状态（与项目详情页 4 个 tab 一致），不依赖路由参数。
+ * 见 ChatSidebar.vue 注释（之前 router.push 到 /projects/<id>/chat/<sessionId> 没有对应路由 → 404）。
  */
 
 import { computed, onMounted, watch } from 'vue'
@@ -22,10 +21,6 @@ const route = useRoute()
 const chatStore = useChatStore()
 
 const projectId = computed<string>(() => String(route.params.id ?? ''))
-const urlSessionId = computed<string | null>(() => {
-  const raw = route.params.sessionId
-  return typeof raw === 'string' && raw.length > 0 ? raw : null
-})
 
 const activeSessionId = computed<string | null>(() => chatStore.activeSessionId)
 const activeMessages = computed<ChatMessage[]>(() => chatStore.activeMessages)
@@ -40,11 +35,7 @@ const latestAssistantWithAttachment = computed<ChatMessage | null>(() => {
 })
 
 async function ensureSessionSelected(): Promise<void> {
-  if (urlSessionId.value && urlSessionId.value !== activeSessionId.value) {
-    await chatStore.selectSession(urlSessionId.value)
-    return
-  }
-  // 无 URL session id：若有 sessions 但都没激活 → 激活第一个
+  // 若有 sessions 但都没激活 → 激活第一个
   if (!activeSessionId.value && chatStore.activeSessions.length > 0) {
     const first = chatStore.activeSessions[0]
     if (first) {
@@ -60,7 +51,7 @@ onMounted(async () => {
 })
 
 watch(
-  () => [projectId.value, urlSessionId.value] as const,
+  () => projectId.value,
   async () => {
     chatStore.setActiveProject(projectId.value)
     await chatStore.refreshSessions(projectId.value)

@@ -5,8 +5,7 @@
  * - /login /register 公开
  * - /lobby 实验大厅（跨用户列已发布项目）
  * - /projects 列表（受 auth 守卫）
- * - /projects/:id 详情（tab 容器）
- * - /projects/:id/chat "AI 协作" tab（重定向到默认 tab）
+ * - /projects/:id 详情（tab 容器；4 个 tab 在组件内 ref 状态切换）
  * - /runs/new 被试端入口（v0.3.0 iframe runtime，公开）
  * - /v2-demo v0.2.0 兼容 demo（公开）
  * - 默认进入 /projects
