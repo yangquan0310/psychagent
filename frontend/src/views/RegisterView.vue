@@ -1,12 +1,18 @@
 <script setup lang="ts">
-// 注册页 —— 表单 + 错误区分（400/409）
-import { ref, computed } from 'vue'
+/**
+ * 注册页 —— 表单 + 错误区分（400/409/0）
+ *  - 使用 design system Input/Button/Alert 组件
+ *  - 调用 auth.doRegister()（hermes-chat 重写后的方法）
+ *  - 错误按 status 分流：409 邮箱已注册、400 参数错、0 网络错、其他透传
+ */
+
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { useAuthStore } from '../stores/auth'
-import { ApiError } from '../api/client'
-import Input from '../components/ui/Input.vue'
-import Button from '../components/ui/Button.vue'
-import Alert from '../components/ui/Alert.vue'
+import { useAuthStore } from '@/stores/auth'
+import { ApiError } from '@/lib/apiClient'
+import Input from '@/components/ui/Input.vue'
+import Button from '@/components/ui/Button.vue'
+import Alert from '@/components/ui/Alert.vue'
 
 const auth = useAuthStore()
 const router = useRouter()
@@ -20,7 +26,7 @@ const passwordError = ref<string>('')
 const passwordConfirmError = ref<string>('')
 const formError = ref<string>('')
 
-const submitting = computed(() => auth.loading)
+const submitting = computed(() => auth.initializing)
 
 function validate(): boolean {
   let ok = true
@@ -55,18 +61,23 @@ async function onSubmit() {
   if (!validate()) return
   try {
     const name = displayName.value.trim()
-    await auth.register(email.value.trim(), password.value, name || undefined)
+    await auth.doRegister({
+      email: email.value.trim(),
+      password: password.value,
+      display_name: name || null,
+    })
     void router.push('/projects')
   } catch (e) {
     if (e instanceof ApiError) {
+      const body = e.body as { message?: string } | null
       if (e.status === 409) {
-        formError.value = '该邮箱已注册'
+        formError.value = body?.message ?? '该邮箱已注册'
       } else if (e.status === 400) {
-        formError.value = e.message || '请求参数不合法'
+        formError.value = body?.message ?? '请求参数不合法'
       } else if (e.status === 0) {
         formError.value = '无法连接到后端，请检查网络'
       } else {
-        formError.value = e.message
+        formError.value = body?.message ?? e.message
       }
     } else {
       formError.value = `未知错误：${(e as Error).message}`
@@ -138,8 +149,25 @@ async function onSubmit() {
 </template>
 
 <style scoped>
-.form { display: flex; flex-direction: column; gap: var(--space-4); }
-.form-title { font-size: var(--fs-xl); font-weight: var(--fw-semibold); color: var(--text-1); }
-.form-sub { color: var(--text-2); font-size: var(--fs-sm); margin-top: -8px; }
-.form-foot { text-align: center; color: var(--text-2); font-size: var(--fs-sm); margin-top: var(--space-2); }
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.form-title {
+  font-size: var(--fs-xl);
+  font-weight: var(--fw-semibold);
+  color: var(--text-1);
+}
+.form-sub {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  margin-top: -8px;
+}
+.form-foot {
+  text-align: center;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  margin-top: var(--space-2);
+}
 </style>

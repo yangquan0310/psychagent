@@ -1,17 +1,26 @@
 <script setup lang="ts">
-// 项目详情 —— 3 tabs
-//   Overview    : name / description / status 可编辑 (PATCH)
-//   Materials   : 上传 / 列表 / 预览 / 删除 (multipart)
-//   Danger Zone : 删除项目（确认对话框 + DELETE）
-import { ref, computed, onMounted, watch } from 'vue'
+/**
+ * 项目详情 —— 4 tabs
+ *   Overview    : name / description / status 可编辑 (PATCH)
+ *   Materials   : 上传 / 列表 / 预览 / 删除 (multipart)
+ *   AI 协作     : Hermes chat（来自 feature/frontend-hermes-chat）
+ *   Danger Zone : 删除项目（确认对话框 + DELETE）
+ *
+ * 设计：
+ * - tab 切换在组件内用 ref 状态管理（不嵌套子路由，避免 ChatTabView 状态在切 tab 时丢失）
+ * - 离开页面时清理 chat store 的 activeProject（防止跨项目数据污染）
+ */
+
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+
 import {
   getProject,
   updateProject,
   deleteProject,
   type Project,
   type ProjectStatus,
-} from '../api/projects'
+} from '@/api/projects'
 import {
   listMaterials,
   uploadMaterial,
@@ -19,19 +28,23 @@ import {
   getMaterial,
   type Material,
   type MaterialKind,
-} from '../api/materials'
-import { ApiError } from '../api/client'
-import Button from '../components/ui/Button.vue'
-import Card from '../components/ui/Card.vue'
-import Spinner from '../components/ui/Spinner.vue'
-import Alert from '../components/ui/Alert.vue'
-import StatusBadge from '../components/StatusBadge.vue'
-import EmptyState from '../components/EmptyState.vue'
+} from '@/api/materials'
+import { ApiError } from '@/lib/apiClient'
+import { useChatStore } from '@/stores/chat'
 
-type TabName = 'overview' | 'materials' | 'danger'
+import Button from '@/components/ui/Button.vue'
+import Card from '@/components/ui/Card.vue'
+import Spinner from '@/components/ui/Spinner.vue'
+import Alert from '@/components/ui/Alert.vue'
+import StatusBadge from '@/components/StatusBadge.vue'
+import EmptyState from '@/components/EmptyState.vue'
+import ChatTabView from '@/views/chat/ChatTabView.vue'
+
+type TabName = 'overview' | 'materials' | 'chat' | 'danger'
 
 const route = useRoute()
 const router = useRouter()
+const chatStore = useChatStore()
 
 const projectId = computed<string>(() => {
   const v = route.params['id']
@@ -89,6 +102,8 @@ async function loadProject() {
     editName.value = r.project.name
     editDescription.value = r.project.description ?? ''
     editStatus.value = r.project.status
+    // 切到 chat tab 时，chat store 需要知道 active project
+    chatStore.setActiveProject(r.project.id)
   } catch (e) {
     if (e instanceof ApiError) {
       loadError.value = e.status === 404 ? '项目不存在或已被删除' : e.message
@@ -107,6 +122,11 @@ async function loadProject() {
 
 onMounted(() => {
   void loadProject()
+})
+
+onBeforeUnmount(() => {
+  // 离开项目时清空 chat store 的 active project（防止跨项目数据污染）
+  chatStore.setActiveProject(null)
 })
 
 watch(tab, (t) => {
@@ -329,6 +349,7 @@ const canDelete = computed(
           v-for="t in [
             { id: 'overview', label: 'Overview' },
             { id: 'materials', label: 'Materials' },
+            { id: 'chat', label: 'AI 协作' },
             { id: 'danger', label: 'Danger Zone' },
           ]"
           :key="t.id"
@@ -458,6 +479,11 @@ const canDelete = computed(
         </div>
       </section>
 
+      <!-- AI 协作（来自 feature/frontend-hermes-chat） -->
+      <section v-else-if="tab === 'chat'" class="tab-pane chat-pane anim-fade-in">
+        <ChatTabView />
+      </section>
+
       <!-- Danger Zone -->
       <section v-else-if="tab === 'danger'" class="tab-pane anim-fade-in">
         <Card padding="lg" class="danger-card">
@@ -583,6 +609,7 @@ const canDelete = computed(
 }
 
 .tab-pane { display: flex; flex-direction: column; gap: var(--space-4); }
+.chat-pane { /* ChatTabView 自带 grid 布局 */ }
 
 .pane-title { font-size: var(--fs-lg); font-weight: var(--fw-semibold); margin-bottom: var(--space-3); }
 .pane-title.danger { color: var(--danger); }

@@ -1,5 +1,14 @@
-// projects CRUD
-import { request } from './client'
+/**
+ * Projects API —— 研究者拥有的项目 CRUD
+ * 契约（backend v0.3.0+）：
+ *   GET    /api/projects                       → 200 { projects: Project[] }
+ *   POST   /api/projects   body: { name, description?, status? } → 201 { project }
+ *   GET    /api/projects/:id                   → 200 { project }
+ *   PATCH  /api/projects/:id  body: Partial<...> → 200 { project }
+ *   DELETE /api/projects/:id                   → 204
+ */
+
+import { apiFetch } from '@/lib/apiClient'
 
 export type ProjectStatus = 'draft' | 'published' | 'archived'
 
@@ -13,45 +22,38 @@ export interface Project {
   updated_at: string
 }
 
-export interface CreateProjectBody {
-  name: string
-  description?: string
-  status?: ProjectStatus
-}
-
-export interface UpdateProjectBody {
-  name?: string
-  description?: string | null
-  status?: ProjectStatus
-}
-
 export function listProjects(): Promise<{ projects: Project[] }> {
-  return request<{ projects: Project[] }>('/api/projects', { method: 'GET' })
+  return apiFetch('/api/projects', { method: 'GET' })
 }
 
 export function getProject(id: string): Promise<{ project: Project }> {
-  return request<{ project: Project }>(`/api/projects/${encodeURIComponent(id)}`, {
-    method: 'GET',
-  })
+  return apiFetch(`/api/projects/${encodeURIComponent(id)}`, { method: 'GET' })
 }
 
-export function createProject(body: CreateProjectBody): Promise<{ project: Project }> {
-  return request<{ project: Project }>('/api/projects', { method: 'POST', body })
+export function createProject(input: {
+  name: string
+  description?: string | null
+  status?: ProjectStatus
+}): Promise<{ project: Project }> {
+  return apiFetch('/api/projects', { method: 'POST', body: input })
 }
 
-export function updateProject(
+export function patchProject(
   id: string,
-  body: UpdateProjectBody,
+  input: Partial<{
+    name: string
+    description: string | null
+    status: ProjectStatus
+  }>,
 ): Promise<{ project: Project }> {
-  return request<{ project: Project }>(`/api/projects/${encodeURIComponent(id)}`, {
+  return apiFetch(`/api/projects/${encodeURIComponent(id)}`, {
     method: 'PATCH',
-    body,
+    body: input,
   })
 }
 
 export function deleteProject(id: string): Promise<void> {
-  return request<void>(`/api/projects/${encodeURIComponent(id)}`, {
+  return apiFetch<void>(`/api/projects/${encodeURIComponent(id)}`, {
     method: 'DELETE',
-    expectEmpty: true,
   })
 }

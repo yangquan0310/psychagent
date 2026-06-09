@@ -1,130 +1,103 @@
-// auth store —— Pinia
-// - token 存 localStorage（无 PII，仅 JWT）
-// - user 走 /api/auth/me 拉取
-// - 路由守卫在 main.ts 启动后调用 restore() 同步化
-import { defineStore } from 'pinia'
-import { ref, computed } from 'vue'
-import * as authApi from '../api/auth'
+/**
+ * Auth store —— 持有当前 user + token
+ *
+ * 关键点：
+ * - token 存到 localStorage（researcher 自己的草稿/登录态，AGENTS.md 允许）
+ * - 启动时尝试用 token 拉一次 /api/auth/me 验证有效性
+ * - 401 时由 apiClient 自动清 token；这里再清 user
+ *
+ * 不在 store 里存任何被试作答数据
+ */
 
-const TOKEN_KEY = 'eapp.token'
-const USER_KEY = 'eapp.user.email'  // 仅缓存 email 用于 UI 显示，不缓存 PII
+import { defineStore } from 'pinia'
+import { computed, ref } from 'vue'
+
+import { fetchMe, login, register, type PublicUser } from '@/api/auth'
+import { ApiError, getToken, setToken } from '@/lib/apiClient'
 
 export const useAuthStore = defineStore('auth', () => {
-  const token = ref<string | null>(null)
-  const user = ref<authApi.User | null>(null)
-  const ready = ref<boolean>(false)
-  const loading = ref<boolean>(false)
-  const error = ref<string>('')
+  const user = ref<PublicUser | null>(null)
+  const token = ref<string | null>(getToken())
+  const initializing = ref<boolean>(false)
+  const lastError = ref<string>('')
 
-  const isAuthenticated = computed(() => !!token.value)
+  const isAuthenticated = computed<boolean>(() => Boolean(user.value && token.value))
 
-  function setToken(t: string | null) {
-    token.value = t
-    if (t) {
-      localStorage.setItem(TOKEN_KEY, t)
-    } else {
-      localStorage.removeItem(TOKEN_KEY)
-    }
-  }
-
-  function getToken(): string | null {
-    return token.value
-  }
-
-  function clearUser() {
+  function clear(): void {
     user.value = null
-    localStorage.removeItem(USER_KEY)
-  }
-
-  function setUser(u: authApi.User | null) {
-    user.value = u
-    if (u) {
-      localStorage.setItem(USER_KEY, u.email)
-    } else {
-      localStorage.removeItem(USER_KEY)
-    }
-  }
-
-  async function restore() {
-    const t = localStorage.getItem(TOKEN_KEY)
-    if (!t) {
-      ready.value = true
-      return
-    }
-    token.value = t
-    try {
-      const r = await authApi.me()
-      user.value = r.user
-    } catch {
-      // token 失效：清掉
-      setToken(null)
-      clearUser()
-    } finally {
-      ready.value = true
-    }
-  }
-
-  async function login(email: string, password: string) {
-    loading.value = true
-    error.value = ''
-    try {
-      const r = await authApi.login({ email, password })
-      setToken(r.token)
-      setUser(r.user)
-    } catch (e) {
-      error.value = (e as Error).message
-      throw e
-    } finally {
-      loading.value = false
-    }
-  }
-
-  async function register(email: string, password: string, displayName?: string) {
-    loading.value = true
-    error.value = ''
-    try {
-      const r = await authApi.register({
-        email,
-        password,
-        ...(displayName ? { display_name: displayName } : {}),
-      })
-      setToken(r.token)
-      setUser(r.user)
-    } catch (e) {
-      error.value = (e as Error).message
-      throw e
-    } finally {
-      loading.value = false
-    }
-  }
-
-  function logout() {
+    token.value = null
     setToken(null)
-    clearUser()
+  }
+
+  /** 启动时调用：有 token 就验证；没 token 就 no-op */
+  async function bootstrap(): Promise<void> {
+    if (initializing.value) return
+    initializing.value = true
+    try {
+      if (!token.value) {
+        // 没 token —— 留空，让路由守卫跳 /login
+        return
+      }
+      try {
+        const res = await fetchMe()
+        user.value = res.user
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          // token 无效或过期
+          clear()
+        } else {
+          // 网络错 —— 不清 token，让用户后续操作触发更明确的错误
+          lastError.value = err instanceof Error ? err.message : String(err)
+        }
+      }
+    } finally {
+      initializing.value = false
+    }
+  }
+
+  async function doRegister(input: {
+    email: string
+    password: string
+    display_name?: string | null
+  }): Promise<void> {
+    lastError.value = ''
+    try {
+      const res = await register(input)
+      token.value = res.token
+      setToken(res.token)
+      user.value = res.user
+    } catch (err) {
+      lastError.value = err instanceof ApiError ? err.message : (err as Error).message
+      throw err
+    }
+  }
+
+  async function doLogin(input: { email: string; password: string }): Promise<void> {
+    lastError.value = ''
+    try {
+      const res = await login(input)
+      token.value = res.token
+      setToken(res.token)
+      user.value = res.user
+    } catch (err) {
+      lastError.value = err instanceof ApiError ? err.message : (err as Error).message
+      throw err
+    }
+  }
+
+  function logout(): void {
+    clear()
   }
 
   return {
-    token,
     user,
-    ready,
-    loading,
-    error,
+    token,
+    initializing,
+    lastError,
     isAuthenticated,
-    restore,
-    login,
-    register,
+    bootstrap,
+    doRegister,
+    doLogin,
     logout,
-    getToken,
   }
 })
-
-/** 让 api/client 拿到 token —— 非组件场景也能用 */
-export function getToken(): string | null {
-  // 优先从 store（如果已挂载），否则直接读 localStorage
-  try {
-    const s = useAuthStore()
-    return s.getToken()
-  } catch {
-    return localStorage.getItem(TOKEN_KEY)
-  }
-}

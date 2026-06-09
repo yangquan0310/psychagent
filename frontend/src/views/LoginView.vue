@@ -1,12 +1,18 @@
 <script setup lang="ts">
-// 登录页 —— 表单 + 错误区分（400/401）
-import { ref, computed } from 'vue'
-import { useRouter, useRoute } from 'vue-router'
-import { useAuthStore } from '../stores/auth'
-import { ApiError } from '../api/client'
-import Input from '../components/ui/Input.vue'
-import Button from '../components/ui/Button.vue'
-import Alert from '../components/ui/Alert.vue'
+/**
+ * 登录页 —— 表单 + 错误区分（400/401/0）
+ *  - 使用 design system Input/Button/Alert 组件
+ *  - 调用 auth.doLogin()（hermes-chat 重写后的方法）
+ *  - 错误按 status 分流：401 邮箱/密码错、400 参数错、0 网络错、其他透传
+ */
+
+import { computed, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { useAuthStore } from '@/stores/auth'
+import { ApiError } from '@/lib/apiClient'
+import Input from '@/components/ui/Input.vue'
+import Button from '@/components/ui/Button.vue'
+import Alert from '@/components/ui/Alert.vue'
 
 const auth = useAuthStore()
 const router = useRouter()
@@ -18,9 +24,9 @@ const emailError = ref<string>('')
 const passwordError = ref<string>('')
 const formError = ref<string>('')
 
-const submitting = computed(() => auth.loading)
+const submitting = computed(() => auth.initializing)
 const redirectTo = computed<string>(() => {
-  const r = route.query['redirect']
+  const r = route.query['redirect'] ?? route.query['next']
   return typeof r === 'string' ? r : '/projects'
 })
 
@@ -47,18 +53,19 @@ function validate(): boolean {
 async function onSubmit() {
   if (!validate()) return
   try {
-    await auth.login(email.value.trim(), password.value)
+    await auth.doLogin({ email: email.value.trim(), password: password.value })
     void router.push(redirectTo.value)
   } catch (e) {
     if (e instanceof ApiError) {
+      const body = e.body as { message?: string } | null
       if (e.status === 401) {
-        formError.value = '邮箱或密码错误'
+        formError.value = body?.message ?? '邮箱或密码错误'
       } else if (e.status === 400) {
-        formError.value = e.message || '请求参数不合法'
+        formError.value = body?.message ?? '请求参数不合法'
       } else if (e.status === 0) {
         formError.value = '无法连接到后端，请检查网络'
       } else {
-        formError.value = e.message
+        formError.value = body?.message ?? e.message
       }
     } else {
       formError.value = `未知错误：${(e as Error).message}`
