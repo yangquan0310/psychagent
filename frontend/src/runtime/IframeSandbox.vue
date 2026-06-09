@@ -24,7 +24,6 @@ import {
   type IframeToHostMessage,
 } from '../runtime/postMessage'
 import {
-  getRunData,
   patchRunStatus,
   postRunEvent,
   putRunData,
@@ -66,8 +65,6 @@ const iframeEl = ref<HTMLIFrameElement | null>(null)
 const status = ref<'loading' | 'ready' | 'finished' | 'error' | 'abandoned'>('loading')
 const lastEventLog = ref<Array<{ ts: string; kind: string; payload: unknown }>>([])
 const lastDataLog = ref<Array<{ ts: string; key: string; op: 'get' | 'set'; value?: unknown }>>([])
-
-let pendingStatus: 'active' | 'completed' | 'abandoned' | 'error' = 'active'
 
 function setStatus(s: typeof status.value) {
   status.value = s
@@ -146,10 +143,12 @@ async function handleMessage(event: MessageEvent): Promise<void> {
 
       case 'run_finished': {
         const newStatus = data.status
-        pendingStatus = newStatus
         try {
           await patchRunStatus(props.projectId, props.run.id, newStatus)
-          setStatus(newStatus)
+          // 把后端 run status 映射到 UI status：completed -> finished
+          const uiStatus: 'finished' | 'abandoned' | 'error' =
+            newStatus === 'completed' ? 'finished' : (newStatus as 'abandoned' | 'error')
+          setStatus(uiStatus)
           emit('run-finished', newStatus)
         } catch (err) {
           emit('host-error', 'patch-status', err instanceof Error ? err : new Error(String(err)))
