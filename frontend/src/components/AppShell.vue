@@ -114,7 +114,7 @@ function onLogout(): void {
   <div v-else :class="['shell', isCollapsed && 'is-collapsed']">
     <aside class="sidebar">
       <div class="sidebar-head">
-        <RouterLink to="/projects" class="brand" :title="isCollapsed ? '实验台' : ''">
+        <RouterLink to="/projects" class="brand" :title="isCollapsed ? 'PsychAgent' : ''">
           <span class="brand-mark">
             <svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
               <defs>
@@ -123,20 +123,30 @@ function onLogout(): void {
                   <stop offset="100%" stop-color="#22d3ee" />
                 </linearGradient>
               </defs>
-              <circle cx="16" cy="16" r="13" stroke="url(#brandGrad)" stroke-width="2" />
+              <!-- AI Agent 抽象：中心节点 + 三个放射节点（神经突触风格） -->
+              <circle cx="16" cy="16" r="3.5" fill="url(#brandGrad)" />
+              <circle cx="6" cy="7" r="2" fill="url(#brandGrad)" opacity="0.85" />
+              <circle cx="26" cy="9" r="2" fill="url(#brandGrad)" opacity="0.85" />
+              <circle cx="16" cy="26" r="2" fill="url(#brandGrad)" opacity="0.85" />
               <path
-                d="M10 16 L14 20 L22 12"
+                d="M7.5 8 L14 14 M24.5 10 L18 14 M16 24 L16 19"
                 stroke="url(#brandGrad)"
-                stroke-width="2"
+                stroke-width="1.4"
                 stroke-linecap="round"
-                stroke-linejoin="round"
-                fill="none"
+                opacity="0.7"
+              />
+              <circle
+                cx="16"
+                cy="16"
+                r="13"
+                stroke="url(#brandGrad)"
+                stroke-width="1.2"
+                opacity="0.35"
               />
             </svg>
           </span>
           <span class="brand-text">
-            <span class="brand-title">实验台</span>
-            <span class="brand-sub">Psych · Platform</span>
+            <span class="brand-title">PsychAgent</span>
           </span>
         </RouterLink>
         <button
@@ -249,7 +259,7 @@ function onLogout(): void {
           </svg>
         </button>
         <div class="crumb">
-          <span class="crumb-home">实验台</span>
+          <span class="crumb-home">PsychAgent</span>
           <span class="crumb-sep" aria-hidden="true">/</span>
           <span class="crumb-cur">{{ breadcrumb || '工作台' }}</span>
         </div>
