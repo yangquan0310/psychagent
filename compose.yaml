@@ -23,7 +23,7 @@
 #   ├── pnpm-workspace.yaml
 #   ├── frontend/                 ← Vue 3 + Vite（待填充）
 #   ├── backend/                  ← Node.js API（待填充）
-#   └── .hermes/                  ← Hermes Agent 运行时数据持久化（gitignore 容器数据）
+#   └── .hermes/                  ← Hermes Agent 应用（整体是应用：项目级沉淀 + 容器运行时）
 #       └── .gitkeep              ← 钉住空目录，compose bind mount 需要源目录存在
 # =============================================================
 
@@ -68,10 +68,10 @@ services:
       # 这里把 .env 的 HERMES_API_KEY 注入到 backend 容器。
       - HERMES_API_KEY=${HERMES_API_KEY}
       - HOST=0.0.0.0
-      # 业务：materials 上传目录（与 /workspace/uploads bind mount 对齐）
-      - UPLOAD_DIR=/workspace/uploads
       # 业务：JWT 签名密钥（dev 期硬编码占位即可；prod 必须 .env 注入强随机串）
       - JWT_SECRET=dev-only-insecure-user-jwt-secret-change-me
+      # v0.3.2 架构定型：所有业务数据（被试作答、materials 二进制、app_versions.program_html）走 postgres，
+      # 不再需要 UPLOAD_DIR 文件 bind mount。详见 docs/ARCHITECTURE.md。
     command: >
       sh -c "
         corepack enable &&

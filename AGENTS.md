@@ -109,33 +109,43 @@
 
 #### 数据分层（重要）
 
-项目内有三类东西，存储位置、是否进 git、备份策略都不同，**不能混**：
+项目内有**应用**和**数据**两类东西，存储位置、是否进 git、备份策略都不同，**不能混**。
 
-| 类别         | 例子                              | 存储位置                                  | 进 git？ | 备份策略                  |
-| ------------ | --------------------------------- | ----------------------------------------- | -------- | ------------------------- |
-| **代码**     | 业务代码、配置、文档             | `frontend/` `backend/` `admin-web/` `admin-backend/` `docs/` `compose*.yaml` `*.json` `*.md` | ✅       | git                       |
-| **Hermes 项目级沉淀** | skills / AGENTS.md / USER.md / 心理学实验定制 prompts / hooks | `/.hermes/skills/psych-experiment/` 等**白名单子目录** | ✅（白名单） | git |
-| **Hermes Agent 运行时数据** | config / sessions / memories / state.db / kanban.db / 锁文件 / SOUL.md（容器自生成） / skills 内置 manifest | `/.hermes/` 其他位置（bind mount 到 `hermes` 容器 `/opt/data`） | ❌ | 单独加密备份（见 `docs/BACKUP.md`） |
-| **被试数据** | session 历史、原始作答、AI 调用日志 | postgres（建议单独 schema：`subject_data`） | ❌       | 单独加密备份（见 `docs/BACKUP.md`） |
+> 📌 **v0.3.2 架构定型**：所有业务数据（被试作答、materials 二进制、app_versions.program_html）走 **postgres**。完整的应用/数据分类、卷布局、容器访问矩阵见 [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md)。
+
+**简表**：
+
+| 类别 | 例子 | 存储位置 | 进 git？ | 备份 |
+|---|---|---|---|---|
+| **应用代码** | frontend/ backend/ admin-web/ admin-backend/ docs/ db/ compose*.yaml | 项目根子目录 | ✅ | git |
+| **应用 · hermes 整体** | 容器运行时（state.db/kanban.db/sessions/...）+ 项目级沉淀（skills/AGENTS.md/SOUL.md/memories/） | `./.hermes`（bind mount 到 hermes 容器 `/opt/data`） | 部分（白名单沉淀进 git） | git（沉淀部分） |
+| **应用 · ollama** | 模型权重（GB） | docker 命名卷 `ollama-models` | ❌ | **不备份**（公开可重 pull） |
+| **应用 · pnpm cache** | pnpm store | docker 命名卷 `pnpm-store` | ❌ | **不备份**（可重建） |
+| **应用 · postgres 进程** | postgres 二进制 | 容器镜像 | ✅（通过镜像） | 镜像版本管理 |
+| **数据 · 业务元数据** | users / projects / apps / app_versions / chat_sessions / chat_messages | postgres 命名卷 `postgres-data` | ❌ | 定期 `pg_dump` 加密异地 |
+| **数据 · 被试作答** | runs / run_events / run_data | postgres 命名卷 `postgres-data` | ❌ | 同上（**AGENTS.md 红线**） |
+| **数据 · 业务文件** | materials（图片/音频/视频/JSON）→ `materials.data BYTEA` | postgres 命名卷 `postgres-data` | ❌ | 同上 |
+| **数据 · AI 产物** | app_versions.program_html / manifest | postgres 命名卷 `postgres-data` | ❌ | 同上 |
 
 **`.hermes/` git 白名单规则**（在 `.gitignore` 里）：
 ```gitignore
 .hermes/*                       # 全量忽略
 !.hermes/.gitkeep               # 钉住空目录
-!.hermes/skills/psych-experiment/   # 项目级 skills（v0.1.1 规划）
-!.hermes/AGENTS.md              # 项目级 agent 行为规范（v0.1.1 规划）
-!.hermes/USER.md                # 项目级用户画像（v0.1.1 规划）
+!.hermes/skills/psych-experiment*/  # 项目级 skills（v0.1.1+ 启用）
+!.hermes/AGENTS.md              # 项目级 agent 行为规范（v0.1.1+ 启用）
+!.hermes/SOUL.md                # 项目级用户画像（v0.1.1+ 启用）
+!.hermes/memories/              # 项目级记忆（v0.3.2 启用）
 ```
 
 > **判定标准（一句话）**：
-> - "**业务代码**" → 写 `frontend/` `backend/` `admin-web/` `admin-backend/` `docs/`，进 git
-> - "**项目级 agent 沉淀**"（特定 skill / 项目人格 / 行为规范） → 写 `/.hermes/skills/psych-experiment/` 等白名单路径，进 git
-> - "**Hermes Agent 自己的状态**" → 写 `/.hermes/` 其他位置，**不**进 git（容器运行时数据）
-> - "**被试留下的痕迹**" → 写 postgres，**绝不**进 `/.hermes/`（防止被试数据污染 hermes 容器数据）
+> - "**业务代码**" → 写 `frontend/` `backend/` `admin-web/` `admin-backend/` `docs/` `db/`，进 git
+> - "**项目级 agent 沉淀**"（特定 skill / 项目人格 / 行为规范） → 写 `./.hermes/skills/psych-experiment*/` `./.hermes/AGENTS.md` 等白名单路径，进 git
+> - "**Hermes Agent 自己的状态**"（state.db/kanban.db/sessions/cache/...）→ 写 `./.hermes/` 其他位置，**不**进 git（容器运行时，可重建）
+> - "**任何业务数据**"（被试作答 / 业务文件 / AI 产物 / 业务元数据）→ 写 postgres，**绝不**进 `./.hermes/`（防止被试数据污染 hermes 应用卷）
 >
-> 后两条一旦混淆，被试数据进了 hermes 卷备份会跟 Agent 状态搅在一起，迁移 / 恢复时容易出问题 —— 这是研究伦理事故，不是技术 bug。
+> 后一条一旦混淆，被试数据进了 hermes 卷备份会跟 Agent 状态搅在一起，迁移 / 恢复时容易出问题 —— 这是研究伦理事故，不是技术 bug。
 
-> ⚠️ **v0.1.1 变更**：明确 `/.hermes/` 走**白名单策略**——项目级沉淀（skills/AGENTS.md/USER.md）进 git，容器运行时数据不进 git。当前项目**还没有任何项目级沉淀**，白名单规则已就位但未实际启用文件。
+> ⚠️ **v0.3.2 变更**：所有业务数据**集中进 postgres**（不再走 `./.hermes/workspace/` 文件系统）。`materials` 改用 BYTEA 存二进制，`app_versions` 改用 `program_html` TEXT 存完整 HTML 文档。
 
 ### 文档与协作
 
