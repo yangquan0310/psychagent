@@ -24,6 +24,17 @@
  * PATCH  /api/projects/:id      修改（鉴权：owner）
  * DELETE /api/projects/:id      硬删除（ON DELETE CASCADE）
  *
+ * POST   /api/projects/:id/runs                       创建 run
+ * GET    /api/projects/:id/runs                       列 run
+ * GET    /api/projects/:id/runs/:rid                  单个
+ * PATCH  /api/projects/:id/runs/:rid                  改 status
+ * DELETE /api/projects/:id/runs/:rid                  硬删除
+ * POST   /api/projects/:id/runs/:rid/events           追加 run_event
+ * GET    /api/projects/:id/runs/:rid/events           列 run_events
+ * PUT    /api/projects/:id/runs/:rid/data/:key        upsert run_data
+ * GET    /api/projects/:id/runs/:rid/data             列 run_data
+ * GET    /api/projects/:id/runs/:rid/data/:key       单个 run_data
+ *
  * 安全约束（AGENTS.md）：
  * - 所有 LLM 调用必须经 Hermes Gateway（不绕过）
  * - DB凭据走 .env，日志里不打印
@@ -44,6 +55,7 @@ import { authRoute } from './routes/auth.js'
 import { projectsRoute } from './routes/projects.js'
 import { materialsRoute } from './routes/materials.js'
 import { chatRoute } from './routes/chat.js'
+import { runsRoute } from './routes/runs.js'
 
 const app = new Hono()
 
@@ -78,9 +90,10 @@ app.route('/api/auth', authRoute)
 app.route('/api/projects', projectsRoute)
 
 // 业务：materials CRUD（v0.3.0+；嵌套在 /api/projects/:id/materials）
-// 注意：Hono 嵌套挂载 — chatRoute/materialsRoute 都在 '/api/projects/:id/...' 下
+// 注意：Hono 嵌套挂载 — chatRoute/materialsRoute/runsRoute 都在 '/api/projects/:id/...' 下
 app.route('/api/projects/:id/materials', materialsRoute)
 app.route('/api/projects/:id/chat', chatRoute)
+app.route('/api/projects/:id/runs', runsRoute)
 
 // ---------- 健康检查（含 DB + Hermes状态） ----------
 
@@ -115,8 +128,10 @@ app.get('/api/v1/info', (c) =>
  'GET /api/projects, POST /api/projects, GET /api/projects/:id, PATCH /api/projects/:id, DELETE /api/projects/:id',
  materials:
  'GET /api/projects/:id/materials, POST /api/projects/:id/materials (multipart), GET /api/projects/:id/materials/:mid, GET /api/projects/:id/materials/:mid/file, DELETE /api/projects/:id/materials/:mid',
- chat:
- 'GET /api/projects/:id/chat/sessions, POST /api/projects/:id/chat/sessions, GET /api/projects/:id/chat/sessions/:sid/messages, POST /api/projects/:id/chat/sessions/:sid/messages (调 hermes)',
+  chat:
+  'GET /api/projects/:id/chat/sessions, POST /api/projects/:id/chat/sessions, GET /api/projects/:id/chat/sessions/:sid/messages, POST /api/projects/:id/chat/sessions/:sid/messages (调 hermes)',
+  runs:
+  'POST /api/projects/:id/runs, GET /api/projects/:id/runs, GET /api/projects/:id/runs/:rid, PATCH /api/projects/:id/runs/:rid, DELETE /api/projects/:id/runs/:rid, POST/GET /api/projects/:id/runs/:rid/events, PUT/GET /api/projects/:id/runs/:rid/data[/:key]',
  experiments: 'GET /api/v1/experiments, GET /api/v1/experiments/:id',
  subjects: 'POST /api/v1/subjects, GET /api/v1/subjects/:id',
  responses:

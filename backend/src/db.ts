@@ -130,6 +130,37 @@ export interface MaterialListItem {
   name: string
 }
 
+/** runs 表行 —— 一次实验运行（被试作答一次 = 一条 run） */
+export interface RunRow {
+  id: string
+  project_id: string
+  app_version_id: string
+  participant_user_id: string
+  status: 'active' | 'completed' | 'abandoned' | 'error'
+  started_at: Date
+  ended_at: Date | null
+}
+
+/** run_events 表行 —— 运行期事件流（点击/翻页/AI 调用/网络异常...） */
+export interface RunEventRow {
+  id: string
+  run_id: string
+  ts: Date
+  seq: string  // BIGSERIAL → pg 返回 string
+  kind: string
+  payload: Record<string, unknown>
+}
+
+/** run_data 表行 —— 运行期 key-value 持久化数据 */
+export interface RunDataRow {
+  id: string
+  run_id: string
+  key: string
+  value: unknown
+  meta: Record<string, unknown>
+  recorded_at: Date
+}
+
 // ---------- 旧表类型保留（v0.2.0 demo 期：experiments / subjects / responses / ai_calls） ----------
 
 /** subject_data.experiments 行 */
