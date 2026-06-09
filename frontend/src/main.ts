@@ -1,10 +1,15 @@
-// 心理学实验前端 — 入口
-// v0.3.0+：用 vue-router 替换 v0.2.0 4 步状态机
-
+// 入口 —— 注册 Pinia + Router + 加载 design system CSS
 import { createApp } from 'vue'
+import { createPinia } from 'pinia'
+
 import App from './App.vue'
 import { router } from './router'
 
+import './design/tokens.css'
+import './design/base.css'
+import './design/animations.css'
+
 const app = createApp(App)
+app.use(createPinia())
 app.use(router)
 app.mount('#app')

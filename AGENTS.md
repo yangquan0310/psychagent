@@ -166,7 +166,7 @@
 | ------------ | -------------------------------------------- | ----------------------------- | --------------------------------- |
 | `main`       | 稳定版，任何时刻 `docker compose up` 都能拉起 | 仅 `beta` 晋升 + hotfix        | ❌ 不接受直推 / 不接受 feature 直合 |
 | `beta`       | 公开测试版，功能冻结，待协作者验证            | `alpha` 晋升 + critical fix   | ❌ 不接受直推                       |
-| `alpha`      | 内部开发版，每天都在变                       | `feature/*` / `fix/*` / `docs/*` PR | 鼓励频繁合入                  |
+| `alpha`      | 内部开发版，每天都在变；晋升 beta 必经**审核-修复 → 内部测试 → 开发者验收**三关 | `feature/*` / `fix/*` / `docs/*` PR | 鼓励频繁合入；绕开三关直推 beta 一律禁止 |
 | `feature/*`  | 新功能开发                                   | 开发者本人                    | 命名 `feature/<short-kebab>`       |
 | `fix/*`      | bug 修复                                     | 开发者本人                    | 命名 `fix/<short-kebab>`           |
 | `docs/*`     | 文档 / 配置 / 注释变更                       | 任何人                        | 命名 `docs/<short-kebab>`          |
@@ -187,7 +187,31 @@
 
 **版本晋升（tier promotion）：**
 
-- `alpha` → `beta`：研究者发起。需 alpha 上的 feature 列表经过初步验证；`docs/CHANGELOG.md` 更新"未发布 → beta 版"
+- `alpha` → `beta`：**必经三关，缺一不可**。`docs/CHANGELOG.md` 更新"未发布 → beta 版"；反馈留痕到 `docs/feedback/v<semver>-pre-beta.md`
+
+  1. **第一关 · 审核-修复循环（review-fix loop）**
+     - 触发时机：alpha 上的所有 `feature/*` / `fix/*` 合入完毕
+     - 谁做：独立 verifier session（不挂当前任务树、不能在主 worktree 跑）
+     - 做什么：按本版本涉及范围（功能正确性 / API 契约 / 数据流 / 安全 / dev-prod 一致性等）做架构与代码审查
+     - 产出：`docs/architecture-review-v<semver>.md`，标记 blocker / major / minor
+     - 循环规则：**blocker 必须修，major 视情况修，minor 留 CHANGELOG**
+       - 修完开 `fix/architecture-review-v<semver>-<n>` 分支 → 走标准 PR 流程 → 重新跑本关审查
+       - 修完再审、再循环，直到本关 PASS（无未解决 blocker）
+
+  2. **第二关 · 内部测试（internal smoke）**
+     - 触发时机：第一关 PASS 后
+     - 谁做：开发者在 alpha 分支上跑 E2E / 冒烟 / 验收清单
+     - 产出：内部测试报告（自留或写进 `docs/feedback/v<semver>-pre-beta.md` 的"内部测试"段）
+     - 不通过怎么办：回第一关补 review，或开 `fix/*` 修问题，再走一遍本关
+
+  3. **第三关 · 开发者验收（developer sign-off）** ⛔ **hard gate**
+     - 触发时机：第二关内部测试通过后
+     - **必须先把构建产物 / 部署链接 / 验收清单 / 审核报告 / 内部测试结果交给开发者本人**
+     - **开发者必须实际使用并提反馈意见**（不光是看文档）
+     - **只有开发者明确书面同意后，才能晋升 beta**
+     - 反馈留痕：`docs/feedback/v<semver>-pre-beta.md` 必须有开发者签字 / 同意的明确记录（写明日期、反馈要点、是否同意、放行或打回）
+     - 开发者打回：回第二关或第一关处理，处理完重新走本关
+     - **绕开本关直推 beta 一律禁止**
 - `beta` → `main`：研究者发起。需 beta 经协作者测试通过；CHANGELOG 锁定该版本号；给 main 的新 commit 打 tag `v<semver>`
 - 紧急修复：从 `main` 拉 `hotfix/*`，修完 PR 到 main（需 review），cherry-pick 回 `alpha` 和 `beta`
 

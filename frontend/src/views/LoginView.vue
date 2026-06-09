@@ -1,179 +1,134 @@
 <script setup lang="ts">
-// 简单登录视图 —— 用邮箱密码登录（v0.3.0+ JWT）
-//
-// 设计：开发期够用；production 应该加 rate-limit / 2FA 等
+// 登录页 —— 表单 + 错误区分（400/401）
+import { ref, computed } from 'vue'
+import { useRouter, useRoute } from 'vue-router'
+import { useAuthStore } from '../stores/auth'
+import { ApiError } from '../api/client'
+import Input from '../components/ui/Input.vue'
+import Button from '../components/ui/Button.vue'
+import Alert from '../components/ui/Alert.vue'
 
-import { computed, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
-import { ApiError, login, register, saveToken, type UserPublic } from '../api/runtime'
-
+const auth = useAuthStore()
 const router = useRouter()
 const route = useRoute()
 
-const mode = ref<'login' | 'register'>('login')
 const email = ref<string>('')
 const password = ref<string>('')
-const displayName = ref<string>('')
-const submitting = ref<boolean>(false)
-const errorMessage = ref<string>('')
-const successUser = ref<UserPublic | null>(null)
+const emailError = ref<string>('')
+const passwordError = ref<string>('')
+const formError = ref<string>('')
 
-const next = computed<string>(() => {
-  const n = route.query.next
-  if (typeof n === 'string' && n.length > 0 && n.startsWith('/')) return n
-  return '/'
+const submitting = computed(() => auth.loading)
+const redirectTo = computed<string>(() => {
+  const r = route.query['redirect']
+  return typeof r === 'string' ? r : '/projects'
 })
 
-async function onSubmit() {
-  errorMessage.value = ''
-  if (!email.value.trim() || !password.value) {
-    errorMessage.value = '请输入邮箱和密码'
-    return
+function validate(): boolean {
+  let ok = true
+  emailError.value = ''
+  passwordError.value = ''
+  formError.value = ''
+
+  if (!email.value.trim()) {
+    emailError.value = '请输入邮箱'
+    ok = false
+  } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.value.trim())) {
+    emailError.value = '邮箱格式不正确'
+    ok = false
   }
-  submitting.value = true
+  if (!password.value) {
+    passwordError.value = '请输入密码'
+    ok = false
+  }
+  return ok
+}
+
+async function onSubmit() {
+  if (!validate()) return
   try {
-    const resp =
-      mode.value === 'login'
-        ? await login({ email: email.value.trim(), password: password.value })
-        : await register({
-            email: email.value.trim(),
-            password: password.value,
-            display_name: displayName.value.trim() || undefined,
-          })
-    saveToken(resp.token)
-    successUser.value = resp.user
-    // 跳转到 next
-    await router.replace(next.value)
-  } catch (err) {
-    if (err instanceof ApiError) {
-      errorMessage.value = err.message
+    await auth.login(email.value.trim(), password.value)
+    void router.push(redirectTo.value)
+  } catch (e) {
+    if (e instanceof ApiError) {
+      if (e.status === 401) {
+        formError.value = '邮箱或密码错误'
+      } else if (e.status === 400) {
+        formError.value = e.message || '请求参数不合法'
+      } else if (e.status === 0) {
+        formError.value = '无法连接到后端，请检查网络'
+      } else {
+        formError.value = e.message
+      }
     } else {
-      errorMessage.value = (err as Error).message
+      formError.value = `未知错误：${(e as Error).message}`
     }
-  } finally {
-    submitting.value = false
   }
 }
 </script>
 
 <template>
-  <main class="login">
-    <h1>{{ mode === 'login' ? '登录' : '注册' }}</h1>
-    <p class="lead">
-      登录后会拿到 Bearer JWT；后续业务调用（如创建 run）都需要它。
-    </p>
+  <form class="form" @submit.prevent="onSubmit" novalidate>
+    <h2 class="form-title">登录</h2>
+    <p class="form-sub">使用注册时的邮箱与密码进入工作台</p>
 
-    <form @submit.prevent="onSubmit">
-      <label>
-        邮箱
-        <input
-          v-model="email"
-          type="email"
-          autocomplete="email"
-          required
-          :disabled="submitting"
-        />
-      </label>
-      <label>
-        密码 <span class="muted">(≥ 8 字符)</span>
-        <input
-          v-model="password"
-          type="password"
-          autocomplete="current-password"
-          required
-          minlength="8"
-          :disabled="submitting"
-        />
-      </label>
-      <label v-if="mode === 'register'">
-        显示名（可选）
-        <input v-model="displayName" type="text" :disabled="submitting" />
-      </label>
+    <Alert v-if="formError" variant="danger" :title="formError" />
 
-      <button type="submit" :disabled="submitting">
-        {{ submitting ? '提交中…' : mode === 'login' ? '登录' : '注册' }}
-      </button>
-    </form>
+    <Input
+      id="login-email"
+      v-model="email"
+      label="邮箱"
+      type="email"
+      placeholder="you@example.com"
+      autocomplete="email"
+      :error="emailError"
+      :disabled="submitting"
+      required
+      autofocus
+    />
+    <Input
+      id="login-password"
+      v-model="password"
+      label="密码"
+      type="password"
+      placeholder="至少 8 位"
+      autocomplete="current-password"
+      :error="passwordError"
+      :disabled="submitting"
+      required
+    />
 
-    <p v-if="errorMessage" class="banner banner-error" role="alert">
-      {{ errorMessage }}
-    </p>
+    <Button type="submit" variant="primary" :loading="submitting" block>
+      登录
+    </Button>
 
-    <p class="muted switch">
-      <a v-if="mode === 'login'" @click.prevent="mode = 'register'" href="#">没有账号？注册</a>
-      <a v-else @click.prevent="mode = 'login'" href="#">已有账号？登录</a>
-    </p>
-
-    <p v-if="successUser" class="muted">
-      登录成功：{{ successUser.email }}，正在跳转…
-    </p>
-  </main>
+    <div class="form-foot">
+      还没有账号？
+      <RouterLink to="/register">立即注册</RouterLink>
+    </div>
+  </form>
 </template>
 
 <style scoped>
-.login {
-  max-width: 420px;
-  margin: 4rem auto;
-  padding: 0 1.5rem;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-  color: #1a1a1a;
-}
-h1 { font-size: 1.5rem; margin-bottom: 0.5rem; }
-.lead { color: #6e7681; margin-bottom: 1.5rem; }
-form {
+.form {
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
+  gap: var(--space-4);
 }
-label {
-  display: flex;
-  flex-direction: column;
-  font-size: 0.9rem;
-  font-weight: 500;
-  gap: 0.25rem;
+.form-title {
+  font-size: var(--fs-xl);
+  font-weight: var(--fw-semibold);
+  color: var(--text-1);
 }
-.muted { color: #6e7681; }
-input[type='email'],
-input[type='password'],
-input[type='text'] {
-  padding: 0.5rem 0.6rem;
-  font-size: 0.95rem;
-  border: 1px solid #d0d7de;
-  border-radius: 6px;
-  font-family: inherit;
+.form-sub {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  margin-top: -8px;
 }
-input:focus {
-  outline: none;
-  border-color: #2563eb;
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
-}
-button {
-  margin-top: 0.5rem;
-  padding: 0.6rem 1rem;
-  font-size: 0.95rem;
-  font-weight: 500;
-  border: 0;
-  border-radius: 6px;
-  background: #2563eb;
-  color: #fff;
-  cursor: pointer;
-}
-button:disabled { background: #94a3b8; cursor: not-allowed; }
-button:not(:disabled):hover { background: #1d4ed8; }
-.banner {
-  margin-top: 1rem;
-  padding: 0.5rem 0.75rem;
-  border-radius: 6px;
-}
-.banner-error {
-  background: #ffebe9;
-  border: 1px solid #ff8182;
-  color: #cf222e;
-}
-.switch { margin-top: 1rem; }
-.switch a {
-  color: #2563eb;
-  cursor: pointer;
-  text-decoration: underline;
+.form-foot {
+  text-align: center;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  margin-top: var(--space-2);
 }
 </style>
