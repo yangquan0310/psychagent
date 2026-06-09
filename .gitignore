@@ -55,12 +55,13 @@ node_modules/        # 已有，但显式列出以明示
 # + 项目级 agent 沉淀的存放地
 #
 # 默认：全量 ignore（容器运行时数据：config.yaml / state.db / kanban.db / skills/* / cron/ / 锁文件 等）
-# 白名单：项目级沉淀进 git（v0.1.1 引入）
-#   - skills/psych-experiment/  心理学实验相关 skill
+# 白名单：项目级沉淀进 git（v0.1.1 引入，v0.3.2 扩展）
+#   - skills/psych-experiment*/ 心理学实验相关 skill（兼容 v0.1.1 psych-experiment/ 和 v0.3.2 psychology-experiments/）
 #   - AGENTS.md                  项目级 agent 行为规范（覆盖 Nous Research 默认）
 #   - SOUL.md                    项目级用户画像（覆盖 Nous Research 默认）
+#   - memories/                  项目级 hermes 记忆
 #
-# 当前白名单路径下还没文件——是为未来项目级沉淀预留
+# 重要：白名单只放**项目级沉淀**，绝不豁免容器运行时（state.db/kanban.db/sessions/...）
 .hermes/*
 !.hermes/.gitkeep
 !.hermes/config.yaml
@@ -68,7 +69,16 @@ node_modules/        # 已有，但显式列出以明示
 !.hermes/kanban.db
 !.hermes/response_store.db
 !.hermes/gateway_state.json
+# 项目级 skill 沉淀（v0.3.2 改动）
+# v0.3.1 白名单: !.hermes/skills/psych-experiment/
+# v0.3.2 扩展:    !.hermes/skills/psychology-experiments/
+#
+# 注意：Windows gitignore 跨多级目录匹配不稳，对 3 层以上文件可能不 un-ignore。
+# 如果未来要把 skill 子目录文件（如 libs/*.js）也进 git，需要在项目根加
+# `git add -f .hermes/skills/...` 强制 add，或考虑把项目级 skill 拆到独立目录
+# （如 ./docs/skills/）而不是放在 .hermes/skills/。
 !.hermes/skills/psych-experiment/
+!.hermes/skills/psychology-experiments/
 !.hermes/AGENTS.md
 !.hermes/SOUL.md
 !.hermes/memories/

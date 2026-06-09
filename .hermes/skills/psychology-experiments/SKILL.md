@@ -1,0 +1,222 @@
+---
+name: psychology-experiments
+description: Build psychology experiments and surveys with jsPsych (v7/v8). Use when the user asks to create a behavioral experiment, RT task, Likert scale, questionnaire, or any psychology research tool. Covers timeline architecture, plugin selection, data export, and the canonical pitfalls.
+category: research
+triggers:
+  - jsPsych
+  - psychology experiment
+  - 心理学实验
+  - RT task / reaction time
+  - Likert scale / 李克特
+  - Stroop / 启动范式
+  - questionnaire / 问卷
+  - 实验程序
+  - Prolific / 行为数据收集
+  - multiple object tracking / 多目标追踪 / MTT
+  - recognition memory / 再认记忆 / 图片记忆
+  - signal detection / 信号检测论 / d-prime / 辨别力
+  - canvas animation / 动态刺激 / 帧动画
+  - study-test paradigm / 编码干扰再认
+  - PsychAgent chat 协作生成程序（v0.3.2+）
+  - 写一个实验 / 写个程序 / 生成 app
+---
+
+# jsPsych 心理学实验 / 问卷开发
+
+jsPsych (v8.x) 是行为科学的行业标准框架。**单 HTML 文件 + 本地库**就能跑一个完整实验。
+
+> **jsPsych 核心 + 常用插件 + CSS 已预下载到 [`libs/`](./libs/)**（相对路径引用），双击 HTML 即可运行，无网络依赖，避开浏览器跟踪保护对 CDN 的拦截。详见 `libs/README.md` 和 `references/cdn-vs-local.md`。
+>
+> 重新下载/升级本地库: `bash scripts/setup-local-libs.sh`（支持 `bash scripts/setup-local-libs.sh 8.2.5` 指定版本）。
+
+## 何时用
+
+- 用户说"做一个实验/问卷" + 涉及反应时、按键、刺激呈现、量表
+- 心理/认知/教育/行为经济学/HCI 研究
+- 不想写一堆表单 state 时(jsPsych 帮你处理 timeline、随机化、试次间时间)
+- 需要把数据发到 Prolific/MTurk/校内服务器
+
+## 不适用
+
+- 复杂 App 形态(多页应用、用户登录)→ 走 React/Vue
+- 需要后端实时计算(自适应 staircase)→ jsPsych 可做但要写不少代码,权衡
+- 医学设备级精度的刺激同步 → 需要 PsychoPy/E-Prime
+
+## 5 分钟起步(单页 Likert 问卷)
+
+把 HTML 放在 `templates/` 或 `projects/` 目录下，用相对路径引用本地库：
+
+```html
+<!DOCTYPE html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link href="../libs/css/jspsych.css" rel="stylesheet">
+<script src="../libs/jspsych/jspsych.js"></script>
+<script src="../libs/plugins/html-keyboard-response.js"></script>
+<script src="../libs/plugins/survey-likert.js"></script>
+</head><body></body><script>
+const jsPsych = initJsPsych({ on_finish: () => jsPsych.data.displayData() });
+const timeline = [];
+
+timeline.push({ type: jsPsychHtmlKeyboardResponse,
+  stimulus: '<h2>欢迎</h2><p>按任意键开始</p>' });
+
+// ★ 用 timeline_variables 批量生成 Likert 题 ★
+const ITEMS = [
+  { prompt: '题 1', labels: ['1 非常不同意','2','3','4','5 非常同意'] },
+  { prompt: '题 2', labels: ['1 非常不同意','2','3','4','5 非常同意'] }
+];
+timeline.push({
+  timeline: [{ type: jsPsychSurveyLikert, questions: () => [{
+    prompt: jsPsych.timelineVariable('prompt'),
+    labels: jsPsych.timelineVariable('labels'),
+    required: true
+  }]}],
+  timeline_variables: ITEMS
+});
+
+jsPsych.run(timeline);
+</script>
+```
+
+**直接双击这个 HTML 即可运行**,或用 `python3 -m http.server` 起本地服务。
+
+## 插件选择(本地路径)
+
+所有插件已预下载到 `libs/plugins/`，下表给出本地引用路径。需要新增插件: 编辑 `scripts/setup-local-libs.sh` 的 `PLUGINS` 数组后重跑。
+
+| 任务 | 插件 | 本地路径 |
+|------|------|---------|
+| 显示文字+键盘反应 | `html-keyboard-response` | `../libs/plugins/html-keyboard-response.js` |
+| 显示图片+键盘 | `image-keyboard-response` | `../libs/plugins/image-keyboard-response.js` |
+| 单题 Likert | `survey-likert` | `../libs/plugins/survey-likert.js` |
+| 多题单选/多选/文本 | `survey-multi-choice` / `survey-text` | `../libs/plugins/survey-multi-choice.js` 等 |
+| 复杂多页多题型 | `survey` (SurveyJS) | `../libs/plugins/survey.js` |
+| 自定义 HTML 表单 | `survey-html-form` | `../libs/plugins/survey-html-form.js` |
+| 媒体预加载 | `preload` | `../libs/plugins/preload.js` |
+| 按钮反应 | `html-button-response` | `../libs/plugins/html-button-response.js` |
+| 音频+键盘 | `audio-keyboard-response` | `../libs/plugins/audio-keyboard-response.js` |
+
+**全功能 SurveyJS** 适合:问卷 5+ 题、含分页/分支/校验/条件显示,需要专业问卷交互。
+
+## 核心架构(必须掌握)
+
+```js
+const trial = { type: jsPsychXxx, stimulus: '...', choices: ['f','j'] };  // 试次
+const block = { timeline: [trial1, trial2] };                                // 嵌套时间线
+const proc  = { timeline: [fixation, probe],
+                timeline_variables: [{cond:'A'}, {cond:'B'}],
+                randomize_order: true, repetitions: 5 };                    // 流程
+const timeline = [welcome, instructions, proc, debrief];
+jsPsych.run(timeline);
+```
+
+**5 个最重要的概念**:
+1. **Timeline = 数组** - 顺序执行,可嵌套
+2. **`timelineVariable('x')`** - 在 timeline_variables 数组中按行取 x 的值
+3. **Sampling** - `sample: { type: 'without-replacement', size: 3 }`
+4. **Data tags** - `{data: {phase: 'test', correct_response: 'f'}}`
+5. **`on_finish(data)`** - 改 data 字段(算分、算 correct)
+
+## 数据收集与导出
+
+```js
+// 1. 全局标签 (所有试次都有)
+jsPsych.data.addProperties({ subject: jsPsych.randomization.randomID(8), condition: 'A' });
+
+// 2. 单试次标签
+{ type: jsPsychXxx, data: { trial_type: 'stroop', congruence: 'incon' } }
+
+// 3. 运行时算分
+{ on_finish: (data) => { data.correct = jsPsych.pluginAPI.compareKeys(data.response, 'f'); } }
+
+// 4. 自动下载 CSV (取代 displayData 用于真实数据)
+on_finish: () => {
+  const csv = jsPsych.data.get().csv();
+  const blob = new Blob([csv], { type: 'text/csv' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `data_${jsPsych.randomization.randomID(8)}.csv`;
+  a.click();
+}
+
+// 5. POST 到服务器(需后端)
+on_finish: () => {
+  fetch('/save', { method: 'POST', body: JSON.stringify({data: jsPsych.data.get().json()}) });
+}
+```
+
+## 验证清单(交付前必过)
+
+1. **本地真跑一次** - `python3 -m http.server 8000` → 浏览器答完所有题 → 看到数据
+2. **检查 console** - 0 error,warning 也要看；特别注意 "Tracking Prevention blocked"
+3. **数据完整性** - `jsPsych.data.get().values()` 确认行数=试次数,字段齐全
+4. **Response 字段形态** - 见 `references/gotchas.md` 坑点 #1
+5. **移动端** - 加 `<meta name="viewport" content="width=device-width, initial-scale=1">` 后用 Chrome DevTools 设备模拟看
+6. **库文件加载** - Network 面板确认所有 `../libs/...` CSS/JS 200
+7. **试次时长** - 注视点/刺激显示时间用 `trial_duration`,别靠 `setTimeout`
+8. **数据下载** - 实际触发下载,文件名带 subject_id+时间戳
+
+## 关键坑点(必须避)
+
+完整内容见 `references/gotchas.md`。**最高频**的 3 个:
+
+## 批量迁移 CDN → 本地库
+
+项目里有一堆 HTML 全部用 unpkg/jsDelivr，要批量切到本地 `libs/` 时,完整流程、3 个必踩的坑(路径深度/插件文件名/缺失插件)、Node 验证脚本见 [`references/bulk-cdn-to-local-migration.md`](./references/bulk-cdn-to-local-migration.md)。
+
+1. **`survey-likert` 的 `data.response` 是对象,不是字符串**
+   - 文档示例容易让人以为 response 是 "0 完全不会"
+   - 正确解析:`const score = Object.values(d.response).find(v => typeof v === 'number')`
+2. **CDN 版本必须 8.2.3 配 plugin 2.1.0** - 大版本不兼容会导致 plugin 不识别
+3. **SurveyJS 表单缺 viewport meta tag 不响应式** - 加 `<meta name="viewport" content="width=device-width, initial-scale=1">`
+4. **Edge / Firefox / Safari 跟踪保护拦截 CDN storage** - 控制台报 "Tracking Prevention blocked access to storage" 时 jsPsych experiment_id 每次刷新都重建,**数据无法 join 同一被试**;**永远优先用本地 `libs/`**,详细决策树见 `references/cdn-vs-local.md`
+
+## 进阶范式(动态刺激 / 多阶段 / 信号检测)
+
+> 涉及 MTT、视觉搜索、动态动画、编码-干扰-再认、d'/c 计算的复杂任务,见 `references/advanced-paradigms.md`。
+> 涵盖: 状态机驱动的帧循环、闭包工厂生成多试次、SVG 程序化刺激、内联 z-变换表。
+
+## 标准工作流(下次接活直接照做)
+
+1. **明确问题**: 问卷?实验?量表?混?
+2. **抄模板**: 选 `templates/0X-*.html` 最接近的一个,复制到项目目录
+3. **改题目/刺激数组**: 替换 `QUESTIONS` 或 `stimuli`
+4. **加被试 ID + 标签**: `jsPsych.data.addProperties({subject, condition})`
+5. **改数据出口**: 把 `displayData()` 换成自动下载或 POST
+6. **跑一遍**: 浏览器开 DevTools 走完全程,console 无报错(尤其看 Tracking Prevention 警告)
+7. **改样式**: 标题/字体/颜色,放 `<style>` 里
+8. **部署**: Prolific 用 `?PROLIFIC_PID=xxx` 接 URL 参数;本地分发把整个 `psychology-experiments/` 目录打成 zip,被试双击 `templates/...html` 即可
+
+## 用户有独立项目目录时：symlink 到 skill libs
+
+如果用户在独立项目目录下做实验,不要让 libs 跟着项目走;在项目根做软链接:
+
+```bash
+cd /path/to/project
+ln -s /path/to/skills/psychology-experiments/libs ./libs
+```
+
+这样 skill 维护一份 libs,所有项目共享,HTML 引用 `./libs/...` 即可(子目录用 `../../libs/...`)。详见 `references/cdn-vs-local.md` 的"多项目共享库"节。
+
+> ⚠️ **v0.3.2 架构变更**：PsychAgent 平台**不再**走 `/opt/data/.hermes/workspace/<project>/` 文件系统路径——所有 hermes 生成的 HTML 文档由 backend 接收后存 **postgres `app_versions.program_html` TEXT 列**,sandbox iframe 通过 `GET /api/app-versions/:id/program` 拉取,前端走编译期 inline 替换把 jsPsych 本地库内联进 srcdoc(零网络、零 CORS)。HTML 中引用 `../libs/...` 仍 OK —— frontend v3 inline 替换会处理。详见 `docs/ARCHITECTURE.md`。
+
+## 模板清单 & 完整项目
+
+实际可运行文件位置、已验证情况见 `references/artifact-index.md`。
+
+简版速查(全部已真跑过):
+- `templates/01-survey-likert-template.html` - 单页 Likert 量表
+- `templates/02-survey-multi-page-template.html` - SurveyJS 多页 + 多题型
+- `templates/03-rt-experiment-template.html` - Stroop / 颜色 RT 通用骨架
+- `templates/04-branching-template.html` - survey_function 动态分支
+- `projects/01-phq9-survey.html` - PHQ-9 完整 + 自动分级
+- `projects/02-stroop-experiment.html` - 经典 Stroop 2×2 + 效应量
+- `projects/03-comprehensive-survey.html` - 人口学+PANAS+开放题+CSV
+
+## 进一步学习
+
+- 官方: https://www.jspsych.org/latest/ (v8 文档)
+- 社区教程: https://www.jspsych.org/latest/tutorials/community/
+- 中文资源稀缺,需要时去 osf.io / google scholar 搜具体范式
