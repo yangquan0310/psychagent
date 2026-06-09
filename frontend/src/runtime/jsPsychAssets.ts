@@ -25,10 +25,51 @@ import jsPsychSource from 'virtual:jspsych-umd'
 import surveyLikertSource from 'virtual:jspsych-survey-likert-umd'
 import jsPsychCssSource from 'virtual:jspsych-css'
 
+/**
+ * jsPsych 8 UMD bundle 结构：
+ *   var jsPsychModule = (function (exports) { ...; exports.initJsPsych = initJsPsych; return exports; })({});
+ *   var initJsPsych = jsPsychModule.initJsPsych;   // ← 这条 var 在 IIFE 之后
+ *
+ * sandbox iframe 里 inline 注入后：
+ *   - `jsPsychModule` 作为 var 在 script scope（不挂 window）
+ *   - `initJsPsych` 也作为 var（hoist 到 script 顶部，未赋值时是 undefined）
+ *   - 程序写 `const jsPsych = initJsPsych(...)` 报 ReferenceError
+ *
+ * 解决：在 UMD 字符串末尾**追加** 一段显式 global 导出代码，
+ * 从 `jsPsychModule` 取值赋给 window.*（绕开 var 的 hoist 问题）。
+ *
+ * 注意：v0.3.2 修复后 hermes 程序可以同时用：
+ *   - `const jsPsych = initJsPsych(...)`           ← 简洁
+ *   - `const jsPsych = jsPsychModule.initJsPsych(...)` ← 兜底
+ *   - `const jsPsych = window.initJsPsych(...)`     ← 兜底
+ */
+function withJsPsychModuleGlobals(src: string, names: string[]): string {
+  const assignments = names.map((n) => `window.${n} = jsPsychModule.${n};`).join('\n')
+  return `${src}\n;${assignments}`
+}
+
+/**
+ * Plugin UMD（如 survey-likert）结构：
+ *   var jsPsychSurveyLikert = (function (l) { ... return d; })(jsPsychModule);
+ *
+ * 这种 IIFE 末尾 `var x = (function(){...})(...)` 会立即 hoist +赋值，
+ * 所以 `jsPsychSurveyLikert` 在 script scope 可见（**但**不挂 global）。
+ * 直接 window.x = x 即可。
+ */
+function withLocalGlobals(src: string, names: string[]): string {
+  const assignments = names.map((n) => `window.${n} = ${n};`).join('\n')
+  return `${src}\n;${assignments}`
+}
+
 /** 同步 bundle —— Vite ?raw 在 import 期就完成内联 */
 export const jsPsychBundle = {
-  js: jsPsychSource,
-  surveyLikert: surveyLikertSource,
+  js: withJsPsychModuleGlobals(jsPsychSource, [
+    'initJsPsych',
+    'jsPsych',
+  ]),
+  surveyLikert: withLocalGlobals(surveyLikertSource, [
+    'jsPsychSurveyLikert',
+  ]),
   css: jsPsychCssSource,
 }
 
