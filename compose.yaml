@@ -3,15 +3,19 @@
 # =============================================================
 # 端口速查：
 #   🟡 5173   - studio 主 web（Vite dev，Vue 3）
+#   🟡 5180   - console 运维 web（Vite dev，Vue 3；v0.3.4 启用最小框架）
 #   🟡 4000   - gateway 业务 API（Node.js + Hono）
-#   🟡 9229   - gateway Node inspector
+#   🟡 5000   - ops 运维 API（Node.js + Hono；v0.3.4 启用最小框架）
+#   🟡 9229   - gateway Node inspector（v0.3.4 修：dev script 真启 inspector，之前空转发）
+#   🟡 9230   - ops Node inspector（v0.3.4 启用：dev script 启 inspector）
 #   🟡 8642   - Hermes Agent Gateway（Nous Research 开源镜像）
+#   🟡 9119   - Hermes Agent Dashboard（Web UI 管理 config / API keys / sessions；v0.3.4 启用，127.0.0.1 only）
 #   🟡 5432   - PostgreSQL
 #   🟡 11434  - Ollama LLM
 #   🟡 8080   - Adminer
 # =============================================================
-# 架构（v0.3.2 锁定 / v0.3.3 重命名）：
-#   studio + gateway 同容器（dev 容器跑 2 进程）— v0.0.3 设计保留
+# 架构（v0.3.2 锁定 / v0.3.3 重命名 / v0.3.4 扩 4 进程）：
+#   studio + gateway + console + ops 同容器（dev 容器跑 4 进程）— v0.0.3 设计 + v0.3.4 扩展
 #   hermes 用 Nous Research 开源镜像 nousresearch/hermes-agent:latest
 #   — 我们在它上面做心理学实验/问卷的二次开发
 #
@@ -19,12 +23,12 @@
 #   .
 #   ├── compose.yaml
 #   ├── .env
-#   ├── package.json              ← monorepo 根（studio + gateway 两子包）
+#   ├── package.json              ← monorepo 根（studio + gateway + console + ops 四子包）
 #   ├── pnpm-workspace.yaml
 #   ├── studio/                   ← Vue 3 + Vite（研究者 + 被试合并 web）
 #   ├── gateway/                  ← Node.js API（业务 API gateway）
-#   ├── console/                  ← 运维 web（v0.1.1 规划，目录占位）
-#   ├── ops/                      ← 运维 API（v0.1.1 规划，目录占位）
+#   ├── console/                  ← Vue 3 + Vite（运维 web，v0.3.4 启用最小框架）
+#   ├── ops/                      ← Node.js API（运维管理 API，v0.3.4 启用最小框架）
 #   └── .hermes/                  ← Hermes Agent 应用（整体是应用：项目级沉淀 + 容器运行时）
 #       └── .gitkeep              ← 钉住空目录，compose bind mount 需要源目录存在
 # =============================================================
@@ -38,8 +42,9 @@ x-logging: &default-logging
 services:
 
   # ===========================================================
-  # 1. dev — studio + gateway 同容器（v0.0.3 设计保留）
-  #    🟡 5173 / 4000 / 9229
+  # 1. dev — studio + gateway + console + ops 同容器（v0.0.3 设计 + v0.3.4 扩展）
+  #    🟡 5173 / 5180 / 4000 / 5000 / 9229
+  #    容器内 4 进程通过 localhost 互访（dev 例外，合规；prod 仍走服务名）
   # ===========================================================
   dev:
     image: node:22-alpine
@@ -47,12 +52,17 @@ services:
     restart: unless-stopped
     ports:
       - "5173:5173"                # 🟡 studio Vite dev server
+      - "5180:5180"                # 🟡 console Vite dev server (v0.3.4 启用)
       - "4000:4000"                # 🟡 gateway API
-      - "9229:9229"                # 🟡 gateway Node inspector
+      - "5000:5000"                # 🟡 ops API (v0.3.4 启用)
+      - "9229:9229"                # 🟡 gateway Node inspector (v0.3.4 修)
+      - "9230:9230"                # 🟡 ops Node inspector (v0.3.4 启用)
     working_dir: /workspace
     volumes:
       - ./studio:/workspace/studio
       - ./gateway:/workspace/gateway
+      - ./console:/workspace/console
+      - ./ops:/workspace/ops
       - pnpm-store:/workspace/.pnpm-store
       - ./package.json:/workspace/package.json:ro
       - ./pnpm-workspace.yaml:/workspace/pnpm-workspace.yaml:ro
@@ -62,6 +72,10 @@ services:
       # 容器内通过服务名访问 hermes（独立容器）
       - VITE_API_BASE_URL=http://localhost:4000
       - VITE_HERMES_URL=http://hermes:8642
+      # console / ops 端口（v0.3.4 启用）
+      - CONSOLE_PORT=5180
+      - OPS_PORT=5000
+      - OPS_API_BASE_URL=http://localhost:5000
       - DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
       - OLLAMA_BASE_URL=http://ollama:11434
       - HERMES_URL=http://hermes:8642
@@ -93,10 +107,15 @@ services:
 
   # ===========================================================
   # 2. hermes — Nous Research 开源 AI Agent
-  #    🟡 8642
+  #    🟡 8642 (Gateway) / 9119 (Dashboard，127.0.0.1 only)
   #    官方镜像：nousresearch/hermes-agent:latest
   #    28.4k Star，MIT 开源，本地数据存 ~/.hermes
   #    我们在它上面做心理学实验/问卷业务定制
+  #
+  #    Dashboard 默认绑 127.0.0.1，存 API key，**不**对外暴露是 hermes 官方安全建议。
+  #    启用方式：HERMES_DASHBOARD=1 让 s6-overlay 跑 dashboard 服务（端口 9119）。
+  #    OpenAI 兼容 API server 端口（API_SERVER_KEY 控制）**不**启用 —— 那是另一个
+  #    internet-facing 端口，本项目用 hermes 自带的 gateway:8642 已够。
   # ===========================================================
   hermes:
     image: nousresearch/hermes-agent:latest
@@ -104,11 +123,14 @@ services:
     restart: unless-stopped
     ports:
       - "8642:8642"                # 🟡 Gateway 端口
+      - "127.0.0.1:9119:9119"     # 🟡 Dashboard（仅主机回环，官方默认安全绑定）
     volumes:
       # Hermes Agent 数据持久化：配置 / API Key / sessions / memories / skills / state.db
       - ./.hermes:/opt/data
     environment:
       - TZ=Asia/Shanghai
+      # 启用 Dashboard 服务（s6-overlay 看到 HERMES_DASHBOARD=1 才拉起 dashboard 进程）
+      - HERMES_DASHBOARD=1
       # 可选：预填 provider/api key（也可 hermes setup 时交互填）
       # - OPENAI_API_KEY=
       # - OPENROUTER_API_KEY=
@@ -208,4 +230,4 @@ networks:
 volumes:
   postgres-data:
   ollama-data:
-  pnpm-store:                      # studio + gateway 共享 pnpm store
+  pnpm-store:                      # studio + gateway + console + ops 共享 pnpm store

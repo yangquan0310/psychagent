@@ -75,7 +75,7 @@
 ```
 
 > dev 阶段把 `studio` + `gateway` 合并到一个 `psych-dev` 容器内并行跑（concurrently）。
-> **`console` / `ops` 是 v0.1.1 规划子包**——目前还没起，目录预留，路由在 `compose.yaml` 里规划。
+> **`console` / `ops` 是 v0.3.4 启用最小框架子包**——脚手架 + 占位 UI / 元信息端点就绪，业务路由（用户管理 / 审计日志 / 数据备份 / 系统监控）后续补。
 > **hermes 是独立容器**（Nous Research 开源镜像），端口 8642 Gateway，数据持久化到 `.hermes/` 目录。
 > 项目级沉淀（skills / AGENTS.md / USER.md）走 git 白名单进 `.hermes/`，跟容器运行时数据分层存放。
 
@@ -85,10 +85,14 @@
 | ------------ | ------------------------------- | ----------- | ---------- | --------------------------------- |
 | `dev.studio`    | node:22-alpine + Vite + Vue 3  | **5173**    | 5173       | studio 主 web（被试 / 研究者）   |
 | `dev.gateway`   | node:22-alpine + Hono + TS     | **4000**    | 4000       | 业务 API gateway（调 Hermes + 落库） |
-| `dev.gateway`   | 同上                            | **9229**    | 9229       | gateway Node inspector            |
-| `console`       | node:22-alpine + Vite + Vue 3（v0.1.1 规划） | **5174**    | 5174       | console 运维 web app（暂未实现） |
-| `ops`           | node:22-alpine + Node + TS（v0.1.1 规划）    | **5000**    | 5000       | 运维管理 API（直连 postgres）    |
+| `dev.gateway`   | 同上                            | **9229**    | 9229       | gateway Node inspector（v0.3.4 修：dev script 真启） |
+| `dev.ops`       | node:22-alpine + Hono + TS（v0.3.4）| **5000**    | 5000       | 运维管理 API（脚手架就绪，业务路由后续补） |
+| `dev.ops`       | 同上                            | **9230**    | 9230       | ops Node inspector（v0.3.4 启用） |
+| `console`       | node:22-alpine + Vite + Vue 3（v0.3.4 启用最小框架） | **5180**    | 5180       | console 运维 web app（脚手架就绪，业务路由后续补） |
+| `ops`           | node:22-alpine + Hono + TS（v0.3.4 启用最小框架）    | **5000**    | 5000       | 运维管理 API（脚手架就绪，业务路由后续补） |
+| `ops`           | 同上                            | **9230**    | 9230       | ops Node inspector（v0.3.4 启用） |
 | `hermes`        | **nousresearch/hermes-agent**   | **8642**    | 8642       | AI Agent Gateway（上游开源镜像）  |
+| `hermes`        | 同上（v0.3.4 启用 Dashboard）  | **9119**（127.0.0.1） | 9119 | Web UI 管理 config / API keys / sessions（host 127.0.0.1 only） |
 | `postgres`      | postgres:16-alpine              | **5432**    | 5432       | 主数据存储（用户端 + 管理员端共用） |
 | `ollama`        | ollama/ollama:latest            | **11434**   | 11434      | 本地 LLM 推理                     |
 | `adminer`       | adminer:latest                  | **8080**    | 8080       | 数据库管理 UI（开发期）            |
@@ -113,10 +117,10 @@ experiment-app/
 │                            #   主要功能：调 Hermes Agent 完成任务
 ├── gateway/                # 业务 API — Hono + TS
 │                            #   主要功能：调 Hermes + 落库
-├── console/                # 运维 web app — Vue 3 + Vite + TS（v0.1.1 规划）
-│                            #   主要功能：读 DB + 调管理 API
-├── ops/                    # 运维管理 API — Hono + TS（v0.1.1 规划）
-│                            #   主要功能：直连 postgres 提供 CRUD
+├── console/                # 运维 web app — Vue 3 + Vite + TS（v0.3.4 启用最小框架）
+│                            #   主要功能：读 DB + 调管理 API（业务路由后续补）
+├── ops/                    # 运维管理 API — Hono + TS（v0.3.4 启用最小框架）
+│                            #   主要功能：直连 postgres 提供 CRUD（业务路由后续补）
 └── .hermes/                # Hermes Agent 运行时数据 + 项目级沉淀
                              # 容器内 /opt/data bind mount 到 ./
                              # git 白名单：skills/psych-experiment/、AGENTS.md、USER.md
@@ -193,7 +197,7 @@ docker compose logs -f dev 2>&1 | Select-String "studio"
 
 - 拉取 `node:22-alpine` / `postgres:16-alpine` / `ollama` / `adminer` / **`nousresearch/hermes-agent`** 镜像（hermes 镜像较大，可能需要几分钟）
 - corepack 启用 pnpm，给 studio + gateway 一次性安装依赖（共享 pnpm store）
-- concurrently 同时启动 studio / gateway 两个 dev 进程
+- concurrently 同时启动 studio / gateway / console / ops 四个 dev 进程
 - Hermes Agent 启动 Gateway 服务在 8642 端口
 - 启动 Postgres，按 `.env` 创建库与用户
 - 跑 `db/schema.sql` 完成 schema 初始化（v0.3.2 一把过，包含 v0.3.1 consent_text + v0.3.2 BYTEA/program_html 字段）
