@@ -1,0 +1,25 @@
+{
+  "name": "console",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "心理学实验/问卷 — 运维 web 控制台（Vue 3 + Vite + TS）",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 5180",
+    "build": "vue-tsc -b && vite build",
+    "preview": "vite preview --host 0.0.0.0 --port 5180",
+    "typecheck": "vue-tsc --noEmit",
+    "lint": "vue-tsc --noEmit",
+    "test": "node --test --test-reporter=spec test/placeholder.test.ts"
+  },
+  "dependencies": {
+    "vue": "^3.5.13"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.5",
+    "@vitejs/plugin-vue": "^5.2.1",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5",
+    "vue-tsc": "^2.2.0"
+  }
+}

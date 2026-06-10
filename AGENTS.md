@@ -9,9 +9,10 @@
 
 ## 关于本项目
 
-心理学实验 / 问卷 AI Agent 平台。**两个 web app**：
+心理学实验 / 问卷 AI Agent 平台。**两个 web app + 一个运维 API**：
 - **studio**（Vue 3）—— 给被试 / 研究者用，主要调 Hermes Agent 完成各种任务
-- **console**（Vue 3，v0.1.1 规划）—— 给运维管理员用，直接读 DB + 调管理 API
+- **console**（Vue 3，v0.3.4 启用最小框架）—— 给运维管理员用，直接读 DB + 调管理 API；业务路由后续补
+- **ops**（Node.js，v0.3.4 启用最小框架）—— 运维管理 API，跟 gateway 平级但**不**调 hermes；直连 postgres；业务路由后续补
 
 后端 Node.js + **[Hermes Agent](https://github.com/NousResearch/hermes-agent)（Nous Research 开源镜像）** + PostgreSQL + Ollama 本地 LLM。`.hermes/` 是开发应用，用来沉淀工作流（项目级 skills / 人格 / 行为规范）。
 
@@ -264,17 +265,17 @@
 
 | 目录 / 文件       | 内容                                  | 谁负责改动       |
 | ----------------- | ------------------------------------- | ---------------- |
-| `compose.yaml`    | Docker Compose 服务编排（dev：dev 容器跑 studio + gateway，hermes 走开源镜像独立容器） | 所有人（PR 必填）|
+| `compose.yaml`    | Docker Compose 服务编排（dev：dev 容器跑 studio + gateway + console + ops，hermes 走开源镜像独立容器） | 所有人（PR 必填）|
 | `compose.prod.yaml` | 生产环境独立编排（各服务独立容器） | 全栈 / 运维 |
 | `.env`            | 环境变量（DB 凭据等）                 | 所有人（不进库） |
 | `package.json`    | monorepo 根 —— dev 容器从这里启动 concurrently | 所有人 |
-| `pnpm-workspace.yaml` | pnpm workspace 配置，串 studio + gateway | 所有人 |
+| `pnpm-workspace.yaml` | pnpm workspace 配置，串 studio + gateway + console + ops | 所有人 |
 | `README.md`       | 项目介绍、架构、命令、端口            | 所有人           |
 | `AGENTS.md`       | 本文件 —— 规则文档                    | 所有人           |
 | `studio/`          | **用户** web app（被试 / 研究者用，Vue 3）—— 主要调 Hermes Agent 完成任务 | 前端 / 全栈 |
 | `gateway/`         | **用户**业务 API —— 调 Hermes + 落库到 postgres | 后端 / 全栈 |
-| `console/`         | **运维管理员** web app（v0.1.1 规划，Vue 3）—— 读 DB + 调管理 API | 前端 / 全栈 |
-| `ops/`             | **运维管理** API（v0.1.1 规划，Node.js）—— 直连 postgres 提供 CRUD / 配置 / 监控 | 后端 / 运维 |
+| `console/`         | **运维管理员** web app（v0.3.4 启用最小框架，Vue 3）—— 读 DB + 调管理 API；业务路由后续补 | 前端 / 全栈 |
+| `ops/`             | **运维管理** API（v0.3.4 启用最小框架，Node.js）—— 直连 postgres 提供 CRUD / 配置 / 监控；业务路由后续补 | 后端 / 运维 |
 | `.hermes/`         | Hermes Agent 运行时数据 + 项目级沉淀（git 白名单见下文，容器数据走 bind mount 到 `/opt/data`） | 全栈 |
 | `db/`              | SQL 初始化脚本、迁移                              | 后端             |
 | `docs/`            | 设计文档、CHANGELOG、协议、备份策略、部署文档     | 研究者 / 全员    |
@@ -304,13 +305,50 @@ dev 走 `compose.yaml`，prod 走 `compose.prod.yaml`。Hermes Agent **不构建
 | 镜像         | 官方基础镜像             | 自己 Dockerfile build          |
 | 源码         | bind mount               | bake-in 镜像                   |
 | 进程用户     | root                     | non-root (`1001:1001`)        |
-| node 容器数  | **1 个**（dev 容器跑 3 个 dev 进程，共享 pnpm store） | **3 个**独立容器（隔离部署） |
+| node 容器数  | **1 个**（dev 容器跑 4 个 dev 进程，共享 pnpm store） | **3 个**独立容器（隔离部署） |
 | 进程间互访   | `http://localhost:<port>` | 服务名 `http://gateway:4000` |
 | 调试端口     | 全开（9229/9230）        | 全关                          |
 | 端口暴露     | 全开                     | 仅 studio 8080                |
 | adminer      | 有                       | 无                            |
 | restart      | `unless-stopped`         | `always`                      |
 | `NODE_ENV`   | `development`            | `production`                  |
+
+---
+
+## v0.3.4 框架（console + ops 启用最小骨架 + hermes dashboard 端口占位）
+
+> **目标版本**：v0.3.4（在 v0.3.3 改名基础上把 console/ops 脚手架起好，业务路由留给后续版本）
+> **dev 容器进程数**：2 → **4**（studio / gateway / console / ops）
+> **新增端口**：`5180`（console Vite dev） / `5000`（ops Hono） / `9119`（hermes Dashboard Web UI，127.0.0.1 only）
+> **路线**：v0.1.1 规划 → v0.3.4 启用最小骨架，业务路由（用户管理 / 审计日志 / 数据备份 / 系统监控等）后续补
+
+### 现在（v0.3.4）做了哪些
+
+- **`console/`** 最小 Vue 3 + Vite 脚手架：单页占位（`App.vue` 显示项目信息 + 后续规划），Vite dev server 5180
+- **`ops/`** 最小 Node.js + Hono 脚手架：`GET /` 元信息 + `GET /health`，listen 5000 + Node inspector 9230
+- **`gateway/`** dev script 修：`NODE_OPTIONS=--inspect=0.0.0.0:9229 tsx watch ...`（v0.3.0+ 一直在 compose ports 配 9229:9229 但 dev script **没**真启 inspector，端口空转发。v0.3.4 修）
+- **`pnpm-workspace.yaml`**：packages 列表加 console + ops（之前是 placeholder）
+- **根 `package.json`**：`dev` 脚本从 concurrently 2 进程扩到 4 进程（studio/gateway/console/ops）
+- **`compose.yaml`**：
+  - dev 服务加 `5180` / `5000` / `9230` 端口 + `./console` / `./ops` bind mount + 对应 env
+  - hermes 服务加 `127.0.0.1:9119:9119` Dashboard 端口 + `HERMES_DASHBOARD=1` env（启用 s6-overlay dashboard 服务）
+- **端口约定**：
+  - console 用 `5180`（5174 是 v0.1.1 当时规划但没真用，v0.3.4 改 5180 跟 Vite 默认副端口对齐）
+  - hermes dashboard 绑 `127.0.0.1:9119` —— Nous Research 官方安全建议（dashboard 存 API key，**不**对外暴露；要 LAN 访问需 SSH 隧道 / 反代加 auth）
+  - gateway inspector 9229 / ops inspector 9230（v0.3.4 修：之前 9229 是空转发，v0.3.4 起 gateway + ops 的 dev script 真启 inspector）
+
+### 后续（业务路由，留 v0.1.1 业务化阶段）
+
+- console 路由：项目总览 / 用户管理 / 审计日志 / 数据备份 / 系统监控
+- ops API：`/api/admin/users` `/api/admin/projects` `/api/admin/audit-log` `/api/admin/backup` `/api/admin/system-status`
+- admin 鉴权（区别于 gateway 的 user JWT）
+- v0.4.0 1+N+1 路线：v0.3.4 起的 4 进程在 dev 阶段保留，到 v0.4.0 容器化时直接进应用容器
+
+### 跟 v0.4.0 远景的关系
+
+- v0.3.4 不是 1+N+1 容器化（仍是 dev 单容器跑 4 进程）
+- v0.3.4 是 v0.4.0 路线上的**前置** —— 业务路由在 v0.3.4 起的代码里实现，v0.4.0 时只搬容器，代码不动
+- compose 服务名 `console` / `ops` 在 v0.4.0 仍是稳定标识（dev 阶段 `localhost:<port>`，prod 阶段 `http://console:5180` / `http://ops:5000`）
 
 ---
 
