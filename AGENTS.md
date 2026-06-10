@@ -111,6 +111,18 @@
 
 项目内有**应用**和**数据**两类东西，存储位置、是否进 git、备份策略都不同，**不能混**。
 
+> 🎯 **应用镜像化原则（v0.3.2-pre-beta钉死）**：判定某资产是「应用」还是「数据」的**第一性标准**——
+> - **应用**：能从源码重建、可以 bake-in 进 Docker镜像、不依赖 host bind mount即可运行的代码或配置。
+> 例：`frontend/src/`、`backend/src/`、`compose.yaml`、`Dockerfile`、`db/schema.sql`（定义）、`scripts/migrate.sh`（定义）
+> - **数据**：运行时由应用生成、依赖 host bind mount 或命名卷持久化、销毁后**只能**从备份或外部源恢复的资产。
+> 例：postgres业务表、materials 二进制、被试作答、hermes `state.db` / `kanban.db` / `config.yaml`、ollama 模型权重
+>
+> 一条**反推**测试：把这资产从 host 完全删掉 → `docker compose up`能不能正常拉起且业务功能完整？
+> - 能 → 是「应用」，应该进 git
+> - 不能 / 数据丢了 → 是「数据」，必须走命名卷或备份策略，**不**进 git
+>
+> 这个原则是路径判定（后面的简表 + 一句话判定）的**前置标准**——任何路径上「看起来像应用」但**反推测试**不过的，都按「数据」处理（典型反例：`frontend/public/jspsych-assets/*.js` ——文件名像应用代码，但实际是 v0.4.x离线分发预备、运行时完全走 CDN，反推测试已确认无引用方；v0.3.2-pre-beta 已按此原则拿掉 git跟踪 +拆 vite plugin）。
+
 > 📌 **v0.3.2 架构定型**：所有业务数据（被试作答、materials 二进制、app_versions.program_html）走 **postgres**。完整的应用/数据分类、卷布局、容器访问矩阵见 [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md)。
 
 **简表**：

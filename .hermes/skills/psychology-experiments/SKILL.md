@@ -25,6 +25,14 @@ triggers:
 
 jsPsych (v8.x) 是行为科学的行业标准框架。**单 HTML 文件 + jsPsych 库**就能跑一个完整实验（PsychAgent 默认 unpkg CDN；离线分发场景用本地 libs）。
 
+> **使用本 skill 前必读 — 用户工作约定**（v0.3.2 起的硬约定）
+>
+> 1. **项目工作目录**：`/opt/data/workspace/<project>/`，**不是** `/opt/data/.hermes/workspace/`。Hermes profile 内部的工作目录（`/opt/data/.hermes/...`）是 agent runtime 用的，跟用户的实际项目目录是两条路径。**所有项目级文件（HTML / libs / README）一律放 `/opt/data/workspace/<project>/`**。
+>
+> 2. **用户会改 skill**：用户频繁手工编辑 `SKILL.md` 和 `references/` 下的文档。每次新会话开始时**先扫 `git log` / `mtime` / `find -newer` 检查 skill 是否有改动**，不要假设你上次加载时的状态。Skill 内部矛盾（SKILL.md vs gotchas.md）由用户裁决，不要自动"修复"成你以为对的样子。
+>
+> 3. **libs 用真实目录，不要 symlink**：用户明确偏好"直接移动过去"。`setup-local-libs.sh` 默认装到调用者当前目录（`./libs/`），不在 skill 内部留一份。Symlink 在 Windows / zip / 跨设备分发时会断链，已被用户否决。
+
 > **PsychAgent 平台（v0.3.2+）默认走 CDN**：HTML 用 unpkg 引用 jsPsych + plugins，sandbox iframe 直接 fetch。
 >
 > ```html
