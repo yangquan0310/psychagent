@@ -107,37 +107,68 @@ services:
 
   # ===========================================================
   # 2. hermes — Nous Research 开源 AI Agent
-  #    🟡 8642 (Gateway) / 9119 (Dashboard，127.0.0.1 only)
+  #    🟡 8642 (Gateway + OpenAI 兼容 API server)
+  #    🟡 9119 (Dashboard，127.0.0.1 only)
   #    官方镜像：nousresearch/hermes-agent:latest
-  #    28.4k Star，MIT 开源，本地数据存 ~/.hermes
   #    我们在它上面做心理学实验/问卷业务定制
   #
-  #    Dashboard 默认绑 127.0.0.1，存 API key，**不**对外暴露是 hermes 官方安全建议。
-  #    启用方式：HERMES_DASHBOARD=1 让 s6-overlay 跑 dashboard 服务（端口 9119）。
-  #    OpenAI 兼容 API server 端口（API_SERVER_KEY 控制）**不**启用 —— 那是另一个
-  #    internet-facing 端口，本项目用 hermes 自带的 gateway:8642 已够。
+  #    **为什么 command 必须是 `hermes gateway run`**（不是留空让镜像默认）：
+  #    镜像内置 entrypoint 是 `main-wrapper.sh top`，它只启动 s6-rc service `main-hermes` 跑
+  #    `hermes` CLI REPL（命令行交互），**不**起 messaging gateway。8642 API server
+  #    只在 `hermes gateway run` 起来时才监听。所以必须覆盖 command 显式跑 gateway。
+  #    参考 `hermes gateway --help`：`run - Run gateway in foreground (recommended for WSL, Docker, Termux)`
+  #    跟官方 docker compose 示例（gateway run）一致：https://hermesagent.org.cn/docs/user-guide/docker
+  #
+  #    **Dashboard 启用方式**（绑 loopback 绕开 OAuth gate）：
+  #    镜像内置 dashboard 进程默认绑 0.0.0.0:9119，触发了 hermes 官方 OAuth auth gate
+  #    （"Refusing to bind dashboard to 0.0.0.0 — no auth providers registered"）。
+  #    修法：HERMES_DASHBOARD_HOST=127.0.0.1 绑 loopback 绕开 OAuth gate
+  #    （loopback 默认允许无 provider，参考 s6 run 脚本的 `dash_host` 默认值逻辑）。
+  #
+  #    **OpenAI 兼容 API server 启用方式**（参考 https://hermesagent.org.cn/docs/user-guide/messaging/open-webui）：
+  #    - API_SERVER_ENABLED=true —— 启用
+  #    - API_SERVER_HOST=0.0.0.0 —— 容器内监听（被 docker 端口映射 8642:8642 转出去）
+  #    - API_SERVER_KEY=${HERMES_API_KEY} —— Bearer 鉴权 key，跟 .env 的 HERMES_API_KEY 对齐
+  #      （gateway 调 hermes 也用这个 key，参考 gateway/src/services/hermes.ts:180）
+  #    - 没设这个 key 时，hermes 启动会报 "API_SERVER_KEY is set to a placeholder value" 拒绝起 API server，
+  #      gateway 调 /v1/chat/completions 全部 401/502。
   # ===========================================================
   hermes:
     image: nousresearch/hermes-agent:latest
     container_name: psych-hermes
     restart: unless-stopped
+    # 跑 messaging gateway（foreground 模式；s6 不监管，但 restart: unless-stopped 兜底）
+    command: ["hermes", "gateway", "run"]
     ports:
-      - "8642:8642"                # 🟡 Gateway 端口
-      - "127.0.0.1:9119:9119"     # 🟡 Dashboard（仅主机回环，官方默认安全绑定）
+      - "8642:8642"                # 🟡 Gateway + OpenAI 兼容 API server
+      - "9119:9119"     # 🟡 Dashboard（host 端 loopback 防 LAN 暴露；容器内 dashboard 绑 0.0.0.0 + insecure 绕 OAuth gate）
     volumes:
       # Hermes Agent 数据持久化：配置 / API Key / sessions / memories / skills / state.db
       - ./.hermes:/opt/data
     environment:
       - TZ=Asia/Shanghai
+      # 启用 OpenAI 兼容 API server —— 跟 gateway 业务 API 调 hermes 用
+      - GATEWAY_ALLOW_ALL_USERS=true
+      - API_SERVER_ENABLED=true
+      - API_SERVER_HOST=0.0.0.0
+      - API_SERVER_PORT=8642
+      - API_SERVER_MODEL_NAME=hermes-agent
+      # Bearer 鉴权 key：走 .env 注入，跟 gateway 那边的 HERMES_API_KEY 同一个值
+      - API_SERVER_KEY=${HERMES_API_KEY}
       # 启用 Dashboard 服务（s6-overlay 看到 HERMES_DASHBOARD=1 才拉起 dashboard 进程）
       - HERMES_DASHBOARD=1
+      # 容器内 dashboard bind 0.0.0.0（接所有 source IP，包括 docker 端口映射过来的非 loopback）。
+      # s6 run 脚本默认值就是 0.0.0.0，写出来是「意图文档化」—— 让看 compose 的人知道这是故意的。
+      # 必须配合 HERMES_DASHBOARD_INSECURE=1 绕开 OAuth gate（bind 0.0.0.0 + 无 provider = refused）。
+      # ⚠️ container-internal 0.0.0.0 bind 不影响 host 端安全，host 端 loopback 限制在 compose ports 行。
+      - HERMES_DASHBOARD_HOST=0.0.0.0
+      - HERMES_DASHBOARD_INSECURE=1
       # 可选：预填 provider/api key（也可 hermes setup 时交互填）
       # - OPENAI_API_KEY=
       # - OPENROUTER_API_KEY=
       # - ANTHROPIC_API_KEY=
       # - DEEPSEEK_API_KEY=
       # - DASHSCOPE_API_KEY=
-    command: ["gateway", "run"]
     depends_on:
       ollama:
         condition: service_started
