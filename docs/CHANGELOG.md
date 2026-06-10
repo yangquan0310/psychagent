@@ -3,7 +3,16 @@
 > 记录项目层级的重大变更：架构、prompt 模板、模型选择、数据 schema、伦理边界、Agent 人格。
 > 跟 git commit 不同 —— CHANGELOG 面向"读历史的人"而不是"看 diff 的人"。
 
-## [未发布] → v0.3.3 应用重命名
+## [未发布] → v0.3.3 → **2026-06-10 入 beta**
+
+**v0.3.3 = v0.3.2 修复集（11 项审核修复）+ v0.3.3 应用重命名**。
+版本标签用 v0.3.3，v0.3.2 不单独发版（被 v0.3.3 吸收）。
+
+**`beta` 分支点**：`013764d docs(v0.3.3): 入 beta —— 3 关审计留痕 + 开发者 sign-off`
+**`alpha` HEAD 留**：`v0.4.0` 远景（4ecfedf docs）+ 任何 v0.3.3 之后的 dev 工作
+**tag 规范**：tag `v0.3.3` 在 `beta → main` 后打到 main 的新 commit 上（**不在 beta 上打**）
+
+### v0.3.3 应用重命名（hotfix 级纯重构）
 
 **v0.3.3 是一次纯重构（hotfix 级）**：4 个应用目录从技术视角（frontend / backend / admin-web / admin-backend）改成业务视角（studio / gateway / console / ops）。
 
