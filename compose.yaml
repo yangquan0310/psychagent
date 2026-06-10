@@ -10,7 +10,7 @@
 #   🟡 11434  - Ollama LLM
 #   🟡 8080   - Adminer
 # =============================================================
-# 架构（v0.1.0）：
+# 架构（v0.3.2锁定版）：
 #   frontend + backend 同容器（dev 容器跑 2 进程）— v0.0.3 设计保留
 #   hermes 用 Nous Research 开源镜像 nousresearch/hermes-agent:latest
 #   — 我们在它上面做心理学实验/问卷的二次开发
