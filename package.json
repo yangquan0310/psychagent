@@ -7,6 +7,12 @@
   "engines": {
     "node": ">=22.0.0"
   },
+  "workspaces": [
+    "studio",
+    "gateway",
+    "console",
+    "ops"
+  ],
   "scripts": {
     "dev": "concurrently -n studio,gateway,console,ops -c blue,green,cyan,magenta \"pnpm --filter studio dev\" \"pnpm --filter gateway dev\" \"pnpm --filter console dev\" \"pnpm --filter ops dev\"",
     "dev:studio": "pnpm --filter studio dev",
