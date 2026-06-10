@@ -63,12 +63,10 @@ services:
       - ./gateway:/workspace/gateway
       - ./console:/workspace/console
       - ./ops:/workspace/ops
-      - pnpm-store:/workspace/.pnpm-store
       - ./package.json:/workspace/package.json:ro
       - ./pnpm-workspace.yaml:/workspace/pnpm-workspace.yaml:ro
     environment:
       - NODE_ENV=development
-      - PNPM_HOME=/workspace/.pnpm-store
       # 容器内通过服务名访问 hermes（独立容器）
       - VITE_API_BASE_URL=http://localhost:4000
       - VITE_HERMES_URL=http://hermes:8642
@@ -261,4 +259,3 @@ networks:
 volumes:
   postgres-data:
   ollama-data:
-  pnpm-store:                      # studio + gateway + console + ops 共享 pnpm store
