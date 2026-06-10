@@ -1,10 +1,17 @@
 #!/usr/bin/env bash
 # 阶段4-5：publish app/project + run 创建 + data/event 落库
+# 依赖 01_publish.sh 写的 /tmp/e2e_state.env
 set -euo pipefail
-TOKEN="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJlbWFpbCI6ImUyZV8xNzgxMDI4ODI5QHRlc3QuY29tIiwic3ViIjoiZTQyOTMzYzMtZjZlNi00NWQxLTg5MTctN2JkMDMyZTdiMGVkIiwiaWF0IjoxNzgxMDI4ODI5LCJleHAiOjE3ODExMTUyMjl9.riSjoE1bZA3VXkM-hmwVvTe2jEPjcwZUsJuUgyiUtUE"
-PROJECT_ID="aae07d41-ebb9-4431-8401-702358001c18"
-APP_ID="bd3c99e9-136f-409c-81e5-1b7f9830bd14"
-VERSION_ID="442cbf3f-7f58-489c-bc23-0f9320272d70"
+
+if [[ ! -f /tmp/e2e_state.env ]]; then
+ echo "[FAIL] /tmp/e2e_state.env 不存在，请先跑 01_publish.sh" >&2
+ exit 1
+fi
+# shellcheck disable=SC1091
+source /tmp/e2e_state.env
+
+# v0.3.2-pre-beta 修复：原脚本硬编码过期的 TOKEN / PROJECT_ID / APP_ID /
+# VERSION_ID（v0.3.0 时代留的）—— 改读 /tmp/e2e_state.env
 
 H_AUTH="Authorization: Bearer $TOKEN"
 H_JSON="Content-Type: application/json"
