@@ -50,6 +50,12 @@ export const env = {
  // v0.3.4+：内部端点鉴权（hermes → gateway 走 service-to-service 鉴权用）
  // INTERNAL_AUTH_ENABLED=false 时 requireHermes 拒绝所有请求（503），强制开
  // HERMES_INTERNAL_TOKEN 是 hermes 上传 artifact / 调内部 admin 端点用的 Bearer
- INTERNAL_AUTH_ENABLED: optional('INTERNAL_AUTH_ENABLED', 'false') === 'true',
+ INTERNAL_AUTH_ENABLED: optional('INTERNAL_AUTH_ENABLED', 'true') === 'true',
  HERMES_INTERNAL_TOKEN: required('HERMES_INTERNAL_TOKEN', 'dev-internal-token-CHANGEME'),
+
+ // v0.3.4：chat 异步化 —— pending assistant message 多久没变就当超时
+ // PR3 当前先 GET /messages/:mid 轮询时检查 created_at，超时返回 status='error' 视图层感知
+ // PR4 才会真正改 DB status='error'；本 env 提前定好契约
+ // 默认 5 分钟 = 300_000 ms
+ CHAT_PENDING_TIMEOUT_MS: Number(optional('CHAT_PENDING_TIMEOUT_MS', '300000')),
 }

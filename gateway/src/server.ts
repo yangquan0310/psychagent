@@ -131,10 +131,14 @@ app.route('/api/projects/:id/runs', runsRoute)
 app.route('/api', appsRoute)
 app.route('/api/app-versions', appVersionsRoute)
 
-// v0.3.x+：artifact-upload（Hermes主动上传 HTML程序的入口）
-//鉴权：requireHermes（Bearer HERMES_API_KEY），不接 user JWT
+// v0.3.x+: artifact-upload（Hermes主动上传 HTML程序的入口）
+//鉴权：requireHermes（Bearer HERMES_INTERNAL_TOKEN），不接 user JWT
 //详细协议：docs/artifact-upload-protocol.md
 app.route('/api', artifactRoute)
+// v0.3.4：内部端点（hermes → gateway 上传产物用）
+// requireInternal → X-Internal-Token → env.HERMES_INTERNAL_TOKEN 一致
+import { internalRoute } from './routes/internal/index.js'
+app.route('/api/internal', internalRoute)
 
 // ---------- 健康检查（含 DB + Hermes状态） ----------
 
@@ -162,26 +166,29 @@ app.get('/api/v1/info', (c) =>
     description: '心理学实验/问卷业务 API gateway（v0.3.0+：统一 user鉴权 + projects/materials/chat 等）',
     version: GATEWAY_VERSION,
     endpoints: {
- health: 'GET /health',
- info: 'GET /api/v1/info',
- auth: 'POST /api/auth/register, POST /api/auth/login, GET /api/auth/me',
- projects:
+      health: 'GET /health',
+      info: 'GET /api/v1/info',
+      auth: 'POST /api/auth/register, POST /api/auth/login, GET /api/auth/me',
+      projects:
  'GET /api/projects, POST /api/projects, GET /api/projects/:id, PATCH /api/projects/:id, DELETE /api/projects/:id',
- lobby: 'GET /api/lobby/projects',
- materials:
+      lobby: 'GET /api/lobby/projects',
+      materials:
  'GET /api/projects/:id/materials, POST /api/projects/:id/materials (multipart), GET /api/projects/:id/materials/:mid, GET /api/projects/:id/materials/:mid/file, DELETE /api/projects/:id/materials/:mid',
- chat:
- 'GET /api/projects/:id/chat/sessions, POST /api/projects/:id/chat/sessions, GET /api/projects/:id/chat/sessions/:sid/messages, POST /api/projects/:id/chat/sessions/:sid/messages (调 hermes)',
- runs:
+      chat:
+ 'GET /api/projects/:id/chat/sessions, POST /api/projects/:id/chat/sessions, GET /api/projects/:id/chat/sessions/:sid/messages, GET /api/projects/:id/chat/sessions/:sid/messages/:mid (v0.3.4 新增 · 单条轮询), POST /api/projects/:id/chat/sessions/:sid/messages (v0.3.4 异步化 · 立即返 pending)',
+      runs:
  'POST /api/projects/:id/runs, GET /api/projects/:id/runs, GET /api/projects/:id/runs/:rid, PATCH /api/projects/:id/runs/:rid, DELETE /api/projects/:id/runs/:rid, POST/GET /api/projects/:id/runs/:rid/events, PUT/GET /api/projects/:id/runs/:rid/data[/:key]',
- apps:
+      apps:
  'POST /api/projects/:pid/apps, GET /api/projects/:pid/apps, GET /api/apps/:id, PATCH /api/apps/:id, POST /api/apps/:id/publish',
- app_versions:
+      app_versions:
  'GET /api/app-versions/:id, GET /api/app-versions/:id/program',
- // v0.3.x+：Hermes主动上传 artifact 的入站端点（鉴权：Bearer HERMES_API_KEY）
- artifact_upload:
+ // v0.3.4+：Hermes 主动上传 artifact 的入站端点（鉴权：Bearer HERMES_INTERNAL_TOKEN）
+      artifact_upload:
  'POST /api/artifact-upload (multipart, hermes鉴权)',
- },
+ // v0.3.4+：内部端点（hermes 回调 / admin 用，鉴权：X-Internal-Token）
+      internal:
+ 'POST /api/internal/* (hermes 内部端点)',
+    },
     upstream: {
       hermes: env.HERMES_URL,
       database: env.DATABASE_URL.replace(/:[^:@]+@/, ':***@'),
