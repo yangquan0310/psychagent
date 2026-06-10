@@ -130,6 +130,13 @@ app.route('/api/projects/:id/runs', runsRoute)
 app.route('/api', appsRoute)
 app.route('/api/app-versions', appVersionsRoute)
 
+// v0.3.4：内部端点（hermes 调 gateway 上传产物用）
+// PR2 只挂中间件 + 占位 200；PR4 才放真实 POST /api/internal/hermes/upload handler
+// requireInternal 验 X-Internal-Token 跟 env.HERMES_INTERNAL_TOKEN 一致
+import { requireInternal } from './middleware/internalAuth.js'
+import { internalRoute } from './routes/internal/index.js'
+app.route('/api/internal', internalRoute)
+
 // ---------- 健康检查（含 DB + Hermes状态） ----------
 
 app.get('/health', async (c) => {

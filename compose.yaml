@@ -103,7 +103,12 @@ services:
         condition: service_started
     logging: *default-logging
     networks:
-      - psych-net
+      psych-net:
+        aliases:
+          # v0.3.4：hermes 调 gateway 用 BACKEND_URL=http://gateway:4000
+          # 现在 dev 容器（单进程跑 4 个 dev 进程）的服务名是 `dev`，加 alias `gateway` 让
+          # BACKEND_URL 跟 v0.4.0 1+N+1 路线一致（v0.4.0 gateway 是独立容器时直接用真名）
+          - gateway
 
   # ===========================================================
   # 2. hermes — Nous Research 开源 AI Agent
@@ -163,6 +168,11 @@ services:
       # ⚠️ container-internal 0.0.0.0 bind 不影响 host 端安全，host 端 loopback 限制在 compose ports 行。
       - HERMES_DASHBOARD_HOST=0.0.0.0
       - HERMES_DASHBOARD_INSECURE=1
+      # v0.3.4+：hermes 调 gateway /api/internal/* 回调用
+      # BACKEND_URL：hermes 容器内调 gateway 用服务名（不是 localhost）
+      # HERMES_INTERNAL_TOKEN：内部鉴权 token，跟 .env 同步
+      - BACKEND_URL=http://gateway:4000
+      - HERMES_INTERNAL_TOKEN=${HERMES_INTERNAL_TOKEN}
       # 可选：预填 provider/api key（也可 hermes setup 时交互填）
       # - OPENAI_API_KEY=
       # - OPENROUTER_API_KEY=

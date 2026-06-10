@@ -46,4 +46,13 @@ export const env = {
   // CORS 允许的 origin —— 逗号分隔；缺省 dev 期默认值（5173）；prod 必须显式注入
   // （prod studio 在 nginx:80 → 主机 8080，所以 prod 应注入 http://localhost:8080）
   CORS_ORIGIN: optional('CORS_ORIGIN', 'http://localhost:5173,http://127.0.0.1:5173'),
+
+  // v0.3.4：内部端点鉴权 —— hermes 调 /api/internal/* 用
+  // token 是裸随机串（不必是 JWT），gateway 跟 hermes 容器共享同一 secret
+  // 用 Node.js crypto.timingSafeEqual 做定长比较，防时间侧信道
+  // 必填：跟 HERMES_API_KEY 一样，启动期 fail-fast
+  HERMES_INTERNAL_TOKEN: required('HERMES_INTERNAL_TOKEN'),
+  // dev/prod 切换的 escape hatch：false 时 internalAuth 中间件直接放行（仅 dev）
+  // 默认 true，PR5 e2e 测试时若需要可临时设 false（**不要**在 prod 用）
+  INTERNAL_AUTH_ENABLED: optional('INTERNAL_AUTH_ENABLED', 'true') === 'true',
 }
