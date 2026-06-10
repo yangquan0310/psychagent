@@ -48,6 +48,12 @@
   - **prod 仍走服务名**：`compose.prod.yaml` 里各 web app / backend 是独立容器，必须 `http://backend:4000` / `http://admin-backend:5000` 等
 - 不手动修改命名卷里的内容（`postgres-data` / `ollama-data` / `hermes-data`）—— 那是持久化数据，手动改 = 数据损坏
 - 不在没有备份的情况下执行 `docker compose down -v`（`down -v` 会**永久删除所有卷数据**）
+- **应用资产必须留在开发目录（host bind mount 源）**，**不**通过 `COPY` / `ADD` / bind mount 把应用代码 baked-in 进容器镜像（v0.3.2 后期应用镜像化原则）：
+  - dev 阶段：`./frontend` / `./backend` / `./db` / `./scripts` 走 bind mount 到容器，**应用代码 100% 在 host 目录**，容器镜像（`node:22-alpine` / `postgres:16-alpine`）只跑进程
+  - 不写 Dockerfile 把源码 `COPY` 进镜像（哪怕是多阶段构建的 build 阶段）—— `docker compose build` 后改代码 = rebuild 镜像，违反 dev 阶段"改代码直接生效"的快速迭代约定
+  - 不把 `.env` / `package.json` / `pnpm-lock.yaml` / `*.ts` / `*.sql` 持久化进容器层（容器层 = 不可变）
+  - **prod 例外**（v0.3.2 后期）`compose.prod.yaml` 各服务独立 Dockerfile + 镜像化部署是允许的（每个 web app / backend 一个镜像），但 dev 仍走 bind mount
+  - 判定反推：删 host 应用目录 + 容器能正常拉起业务？→ 是「应用」应该 bind mount；删 host + 容器业务跑不通？→ 是「配置」应该走 `.env` 注入
 
 ### 4. 代码与依赖
 
