@@ -138,7 +138,7 @@ function formatTime(iso: string): string {
 }
 .msg-assistant .bubble {
   background: #ffffff;
-  color: #1e293b;
+  color: #000000;
   border: 1px solid #e2e8f0;
   border-bottom-left-radius: 2px;
 }

@@ -1,18 +1,19 @@
 <script setup lang="ts">
 /**
  * ChatTabView —— "AI 协作" tab 容器
- * 布局：左侧 session 列表（ChatSidebar）+ 主区（消息列表 + 发送框 + 程序预览）
+ * 布局：左侧 session 列表（ChatSidebar，可折叠）+ 中间消息区 + 右侧 preview / code 双面板
  *
  * 会话切换走 store 状态（与项目详情页 4 个 tab 一致），不依赖路由参数。
  * 见 ChatSidebar.vue 注释（之前 router.push 到 /projects/<id>/chat/<sessionId> 没有对应路由 → 404）。
  */
 
-import { computed, onMounted, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 
 import ChatComposer from '@/views/chat/ChatComposer.vue'
 import ChatMessageList from '@/views/chat/ChatMessageList.vue'
 import ChatSidebar from '@/views/chat/ChatSidebar.vue'
+import ProgramCodePanel from '@/views/chat/ProgramCodePanel.vue'
 import ProgramPreview from '@/views/chat/ProgramPreview.vue'
 import { useChatStore } from '@/stores/chat'
 import type { ChatMessage } from '@/api/chat'
@@ -24,6 +25,12 @@ const projectId = computed<string>(() => String(route.params.id ?? ''))
 
 const activeSessionId = computed<string | null>(() => chatStore.activeSessionId)
 const activeMessages = computed<ChatMessage[]>(() => chatStore.activeMessages)
+
+/** sidebar 折叠态：true → 48px，false → 220px */
+const sidebarCollapsed = ref<boolean>(false)
+function onSidebarCollapsedChange(v: boolean): void {
+  sidebarCollapsed.value = v
+}
 
 /** 当前最新一条带 attachments 的 assistant 消息（用于右侧 program 预览） */
 const latestAssistantWithAttachment = computed<ChatMessage | null>(() => {
@@ -61,8 +68,13 @@ watch(
 </script>
 
 <template>
-  <div class="chat-tab">
-    <ChatSidebar :project-id="projectId" class="chat-sidebar" />
+  <div :class="['chat-tab', { 'sidebar-collapsed': sidebarCollapsed }]">
+    <ChatSidebar
+      :project-id="projectId"
+      class="chat-sidebar"
+      :collapsed="sidebarCollapsed"
+      @update:collapsed="onSidebarCollapsedChange"
+    />
 
     <section class="chat-main">
       <template v-if="activeSessionId">
@@ -80,7 +92,12 @@ watch(
     </section>
 
     <aside class="chat-aside">
-      <ProgramPreview :message="latestAssistantWithAttachment" />
+      <div class="preview-pane">
+        <ProgramPreview :message="latestAssistantWithAttachment" />
+      </div>
+      <div class="code-pane">
+        <ProgramCodePanel :message="latestAssistantWithAttachment" />
+      </div>
     </aside>
   </div>
 </template>
@@ -92,6 +109,10 @@ watch(
   gap: 0.75rem;
   min-height: 0;
   height: calc(100vh - 200px);
+  transition: grid-template-columns var(--duration-base) var(--ease-out);
+}
+.chat-tab.sidebar-collapsed {
+  grid-template-columns: 48px minmax(0, 1fr) minmax(360px, 40%);
 }
 .chat-sidebar {
   min-height: 0;
@@ -128,11 +149,28 @@ watch(
   margin-top: 0.5rem;
 }
 .chat-aside {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+.preview-pane {
+  flex: 1 1 0;
+  min-height: 0;
   background: #fff;
   border: 1px solid #e5e7eb;
   border-radius: 8px;
-  min-height: 0;
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.code-pane {
+  flex: 1 1 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
 }

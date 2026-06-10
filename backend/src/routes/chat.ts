@@ -5,6 +5,10 @@
  * 契约（v0.3.0+）：
  * - GET    /sessions                                → 200 { sessions: ChatSessionRow[] }
  * - POST   /sessions                                body: { app_id? }         → 201 { session }
+ * - DELETE /sessions/:sid                           → 204
+ *   行为：删 session + 级联删 messages
+ *   若有 app_versions.source_chat_id 引用本 session，先把 source_chat_id 置 NULL
+ *   （保持 app_version 历史完整，只断引用；schema 上 FK 是 DEFERRABLE INITIALLY DEFERRED）
  * - GET    /sessions/:sid/messages                  → 200 { messages: ChatMessageRow[] }
  * - POST   /sessions/:sid/messages                  body: { content }
  *   流程：
@@ -239,6 +243,76 @@ chatRoute.post('/sessions', async (c) => {
     )
   }
   return c.json({ session: sessionToDto(insert.rows[0]) }, 201)
+})
+
+// ============================================================
+// DELETE /sessions/:sid —— 删 session（级联清 messages）
+//
+// 事务内：
+//   1) 把引用本 session 的 app_versions.source_chat_id 置 NULL
+//      （schema 上 FK 是 DEFERRABLE INITIALLY DEFERRED；不先断开会导致
+//       事务提交时 FK violation —— 见 schema.sql L113-116）
+//   2) DELETE FROM chat_sessions WHERE id = $1
+//      （chat_messages 通过 ON DELETE CASCADE 自动清掉，见 schema.sql L123）
+//
+// 鉴权：requireUser + project owner + session 属于本 project
+// 防枚举：非 owner 一律 404
+// ============================================================
+chatRoute.delete('/sessions/:sid', async (c) => {
+  const userId = userIdOrThrow(c)
+  const projectId = projectIdOrThrow(c)
+  const sid = sidOrThrow(c)
+
+  // ---------- 1) 鉴权 + 校验 session 归属 ----------
+  const check = await assertProjectOwner(projectId, userId)
+  if (!check.ok) return check.response
+
+  if (!isUuid(sid)) {
+    return c.json({ error: 'Bad Request', message: 'session id must be a UUID' }, 400)
+  }
+
+  const sessRes = await pool.query<{ id: string }>(
+    `SELECT id FROM chat_sessions WHERE id = $1 AND project_id = $2`,
+    [sid, projectId],
+  )
+  if (sessRes.rowCount === 0) {
+    return c.json({ error: 'Not Found', message: 'chat session not found' }, 404)
+  }
+
+  // ---------- 2) 事务内：断引用 + 删 session ----------
+  const client = await pool.connect()
+  try {
+    await client.query('BEGIN')
+    // 断 app_versions.source_chat_id 引用（保持 app_version 历史完整）
+    await client.query(
+      `UPDATE app_versions SET source_chat_id = NULL WHERE source_chat_id = $1`,
+      [sid],
+    )
+    // 删 session（chat_messages 通过 CASCADE 自动清）
+    const del = await client.query(
+      `DELETE FROM chat_sessions WHERE id = $1 AND project_id = $2`,
+      [sid, projectId],
+    )
+    if (del.rowCount !== 1) {
+      await client.query('ROLLBACK')
+      return c.json(
+        { error: 'Not Found', message: 'chat session not found' },
+        404,
+      )
+    }
+    await client.query('COMMIT')
+  } catch (err) {
+    await client.query('ROLLBACK')
+    console.error('[chat] delete session failed:', err)
+    return c.json(
+      { error: 'Internal Server Error', message: 'delete chat session failed' },
+      500,
+    )
+  } finally {
+    client.release()
+  }
+
+  return c.body(null, 204)
 })
 
 // ============================================================

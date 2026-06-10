@@ -6,6 +6,8 @@
  *   POST   /api/projects/:id/chat/sessions
  *         body: { app_id? }
  *         → 201 { session: ChatSession }
+ *   DELETE /api/projects/:id/chat/sessions/:sid
+ *         → 204（级联清 messages；引用此 session 的 app_versions.source_chat_id 置 NULL）
  *   GET    /api/projects/:id/chat/sessions/:sid/messages
  *         → 200 { messages: ChatMessage[] }
  *   POST   /api/projects/:id/chat/sessions/:sid/messages
@@ -87,6 +89,20 @@ export function createChatSession(
     method: 'POST',
     body: appId ? { app_id: appId } : {},
   })
+}
+
+/**
+ * 删除 chat session（级联清 messages）
+ * 后端 204 No Content；fetch 走 apiFetch，204 时返回 undefined
+ */
+export function apiDeleteSession(
+  projectId: string,
+  sessionId: string,
+): Promise<void> {
+  return apiFetch<void>(
+    url(projectId, `sessions/${encodeURIComponent(sessionId)}`),
+    { method: 'DELETE' },
+  )
 }
 
 export function listChatMessages(

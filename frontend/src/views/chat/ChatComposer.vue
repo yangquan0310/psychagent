@@ -110,6 +110,7 @@ textarea {
   font-family: inherit;
   font-size: 0.95rem;
   background: #fff;
+  color: #000000;
   box-sizing: border-box;
 }
 textarea:focus {

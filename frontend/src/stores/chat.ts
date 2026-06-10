@@ -14,6 +14,7 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 
 import {
+  apiDeleteSession,
   createChatSession,
   listChatMessages,
   listChatSessions,
@@ -156,6 +157,59 @@ export const useChatStore = defineStore('chat', () => {
     lastError.value = ''
   }
 
+  /**
+   * 删除 session（级联清 messages）
+   *
+   * - 删前在 list 里移除（乐观更新；后端失败时由 reload 校正）
+   * - 删后清理 messagesBySession 对应缓存
+   * - 若被删的正是 active：尝试指到第一个剩余 session；没剩余就置 null
+   *
+   * @returns true 成功；false 失败（lastError 有消息）
+   */
+  async function deleteSession(sessionId: string): Promise<boolean> {
+    const projectId = activeProjectId.value
+    if (!projectId) {
+      lastError.value = '当前没有激活的 project'
+      return false
+    }
+    const wasActive = activeSessionId.value === sessionId
+
+    // 1) 乐观更新本地 list
+    const existing = sessionsByProject.value[projectId] ?? []
+    sessionsByProject.value = {
+      ...sessionsByProject.value,
+      [projectId]: existing.filter((s) => s.id !== sessionId),
+    }
+    // 2) 清理消息缓存
+    const nextMessages = { ...messagesBySession.value }
+    delete nextMessages[sessionId]
+    messagesBySession.value = nextMessages
+
+    // 3) 若被删的正是 active —— 先把 active 指走
+    if (wasActive) {
+      const remaining = sessionsByProject.value[projectId] ?? []
+      const next = remaining[0]?.id ?? null
+      activeSessionId.value = next
+      // 主动把新 active 的消息拉一下（若还没缓存）
+      if (next && !messagesBySession.value[next]) {
+        void loadMessages(next)
+      }
+    }
+
+    // 4) 调后端
+    lastError.value = ''
+    try {
+      await apiDeleteSession(projectId, sessionId)
+      return true
+    } catch (err) {
+      lastError.value =
+        err instanceof ApiError ? err.message : (err as Error).message
+      // 失败回滚：刷一次服务端 list
+      void refreshSessions(projectId)
+      return false
+    }
+  }
+
   return {
     // state
     sessionsByProject,
@@ -176,6 +230,7 @@ export const useChatStore = defineStore('chat', () => {
     selectSession,
     loadMessages,
     sendMessage,
+    deleteSession,
     reset,
   }
 })
