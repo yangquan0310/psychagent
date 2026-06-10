@@ -36,8 +36,24 @@
 import { Hono } from 'hono'
 import { serve } from '@hono/node-server'
 import { cors } from 'hono/cors'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { dirname, resolve } from 'node:path'
 
 import { env } from './env.js'
+
+// backend 版本号 —— 从 package.json 读（v0.3.2-pre-beta 修复集 m1）
+// 路径解析：import.meta.url → /workspace/backend/dist/server.js → /workspace/backend/package.json
+// tsx watch 跑源码时：/workspace/backend/src/server.ts → /workspace/backend/package.json
+const __dirname = dirname(fileURLToPath(import.meta.url))
+const pkgPath = resolve(__dirname, '..', 'package.json')
+let BACKEND_VERSION = '0.0.0'
+try {
+ const pkg = JSON.parse(readFileSync(pkgPath, 'utf-8')) as { version?: string }
+ BACKEND_VERSION = pkg.version ?? BACKEND_VERSION
+} catch {
+ // 走默认版本（容器内 build 后 / src 跑都能 fallback）
+}
 import { pool, pingDatabase } from './db.js'
 import { pingHermes } from './services/hermes.js'
 import { authRoute } from './routes/auth.js'
@@ -98,19 +114,19 @@ app.route('/api/app-versions', appVersionsRoute)
 // ---------- 健康检查（含 DB + Hermes状态） ----------
 
 app.get('/health', async (c) => {
- const dbOk = await pingDatabase()
- const hermesOk = await pingHermes()
- return c.json({
- status: dbOk ? 'ok' : 'degraded',
- service: 'backend',
- version: '0.3.0',
- env: process.env.NODE_ENV ?? 'development',
- timestamp: new Date().toISOString(),
- dependencies: {
- database: dbOk ? 'ok' : 'FAIL',
- hermes: hermesOk ? 'ok' : 'FAIL',
- },
- })
+  const dbOk = await pingDatabase()
+  const hermesOk = await pingHermes()
+  return c.json({
+    status: dbOk ? 'ok' : 'degraded',
+    service: 'backend',
+    version: BACKEND_VERSION,
+    env: env.NODE_ENV,
+    timestamp: new Date().toISOString(),
+    dependencies: {
+      database: dbOk ? 'ok' : 'FAIL',
+      hermes: hermesOk ? 'ok' : 'FAIL',
+    },
+  })
 })
 
 // ---------- 元信息 ----------
@@ -119,7 +135,7 @@ app.get('/api/v1/info', (c) =>
   c.json({
     name: 'experiment-app-backend',
     description: '心理学实验/问卷业务 API（v0.3.0+：统一 user鉴权 + projects/materials/chat 等）',
-    version: '0.3.0',
+    version: BACKEND_VERSION,
     endpoints: {
       health: 'GET /health',
       info: 'GET /api/v1/info',
@@ -135,35 +151,35 @@ app.get('/api/v1/info', (c) =>
         'POST /api/projects/:id/runs, GET /api/projects/:id/runs, GET /api/projects/:id/runs/:rid, PATCH /api/projects/:id/runs/:rid, DELETE /api/projects/:id/runs/:rid, POST/GET /api/projects/:id/runs/:rid/events, PUT/GET /api/projects/:id/runs/:rid/data[/:key]',
     },
     upstream: {
-      hermes: process.env.HERMES_URL ?? 'http://hermes:8642',
-      database: process.env.DATABASE_URL?.replace(/:[^:@]+@/, ':***@') ?? 'not configured',
+      hermes: env.HERMES_URL,
+      database: env.DATABASE_URL.replace(/:[^:@]+@/, ':***@'),
     },
   }),
 )
 
 // ----------错误兜底 ----------
 
-app.notFound((c) => c.json({ error: 'Not Found', path: c.req.path },404))
+app.notFound((c) => c.json({ error: 'Not Found', path: c.req.path }, 404))
 
 app.onError((err, c) => {
- console.error('[backend] unhandled error:', err)
- return c.json({ error: 'Internal Server Error', message: err.message },500)
+  console.error('[backend] unhandled error:', err)
+  return c.json({ error: 'Internal Server Error', message: err.message }, 500)
 })
 
 // ----------启动 ----------
 
-const port = Number(process.env.PORT ??4000)
-const hostname = process.env.HOST ?? '0.0.0.0'
+const port = env.PORT
+const hostname = env.HOST
 
 serve(
- {
- fetch: app.fetch,
- port,
- hostname,
- },
- async (info) => {
- console.log(`[backend] listening on http://${hostname}:${info.port}`)
- console.log(`[backend] hermes: ${process.env.HERMES_URL ?? 'http://hermes:8642'}`)
+  {
+    fetch: app.fetch,
+    port,
+    hostname,
+  },
+  async (info) => {
+    console.log(`[backend] listening on http://${hostname}:${info.port}`)
+    console.log(`[backend] hermes: ${env.HERMES_URL}`)
 
  //启动自检：DB / Hermes 连不连得上 ——失败只警告，不阻塞启动
  const dbOk = await pingDatabase()
