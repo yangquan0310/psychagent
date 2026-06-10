@@ -2,7 +2,7 @@
  * 路由：project chat（研究者 ↔ Hermes 协同生成 program.js）
  * 挂载点：/api/projects/:id/chat
  *
- * 契约（v0.3.0+）：
+ * 契约（v0.3.4 异步化后）：
  * - GET    /sessions                                → 200 { sessions: ChatSessionRow[] }
  * - POST   /sessions                                body: { app_id? }         → 201 { session }
  * - DELETE /sessions/:sid                           → 204
@@ -10,21 +10,23 @@
  *   若有 app_versions.source_chat_id 引用本 session，先把 source_chat_id 置 NULL
  *   （保持 app_version 历史完整，只断引用；schema 上 FK 是 DEFERRABLE INITIALLY DEFERRED）
  * - GET    /sessions/:sid/messages                  → 200 { messages: ChatMessageRow[] }
+ * - GET    /sessions/:sid/messages/:mid             → 200 { message }
+ *   v0.3.4 异步化新增：前端轮询单条 message 的最新 status + attachments。
+ *   若 assistant + status='pending' 且 created_at + CHAT_PENDING_TIMEOUT_MS < now()
+ *   则 DTO 返回 status='error'（纯 stateless 兜底；PR4 才 UPDATE DB 持久化）。
  * - POST   /sessions/:sid/messages                  body: { content }
- *   流程：
+ *   v0.3.4 异步化后流程：
  *     1) 鉴权（requireUser + project owner）
- *     2) 存 user message
- *     3) 拉 project + materials + 当前 app 做 projectContext
- *     4) sendChat(userMessage, { projectContext })  → 调 hermes
- *     5) extractProgram(text)  解析 ===PROGRAM=== / ===MANIFEST===
- *     6) validateProgram(program, manifest.entry_point)  语法 + 形状
- *     7) 存 assistant message
- *     8) 返 200 { user_message, assistant_message, program_js?, manifest?, valid, error?, hermes_meta }
+ *     2) 存 user message（status='ready'）
+ *     3) 建「空」assistant message（content='', attachments=[], status='pending'）
+ *     4) 立即 200 返 { user_message, assistant_message(pending) }
+ *   **不再同步调 hermes** —— 由 PR4 在后台发 hermes + 5min timeout 兜底。
+ *   前端拿到 pending assistant 后用 GET /sessions/:sid/messages/:mid 轮询。
  *
  * 鉴权：必须 requireUser 通过；非 project owner 一律 404（防枚举）
  *
  * 安全约束（AGENTS.md）：
- * - 所有 LLM 调用走 hermes（services/hermes.ts 内部用 env.HERMES_URL）
+ * - 所有 LLM 调用走 hermes（PR4 还在本路由下；现在不调 hermes）
  * - 不绕过 hermes 直连 ollama
  * - 不存明文被试数据（chat message 里 researcher 写的可能是题目文本/材料描述，
  *   这些是 researcher 自有资产，不是被试作答 —— 不算 PII，但日志里不打印 content）
@@ -34,9 +36,7 @@ import { Hono } from 'hono'
 
 import { pool } from '../db.js'
 import { requireUser, getUser } from '../middleware/auth.js'
-import { sendChat, HermesChatError } from '../services/hermes.js'
-import { extractProgram } from '../services/manifestExtractor.js'
-import { validateProgram } from '../services/programValidator.js'
+import { env } from '../env.js'
 import type { ChatSessionRow, ChatMessageRow, ProjectRow, MaterialListItem, AppRow } from '../db.js'
 
 export const chatRoute = new Hono()
@@ -130,6 +130,8 @@ function messageToDto(row: ChatMessageRow) {
     role: row.role,
     content: row.content,
     attachments: row.attachments ?? [],
+    // v0.3.4：把 DB status 透给前端，前端据此判断 pending/ready/error
+    status: row.status,
     created_at:
       row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
   }
@@ -340,7 +342,7 @@ chatRoute.get('/sessions/:sid/messages', async (c) => {
   }
 
   const msgRes = await pool.query<ChatMessageRow>(
-    `SELECT id, session_id, role, content, attachments, created_at
+    `SELECT id, session_id, role, content, attachments, status, created_at
      FROM chat_messages
      WHERE session_id = $1
      ORDER BY created_at ASC`,
@@ -350,8 +352,117 @@ chatRoute.get('/sessions/:sid/messages', async (c) => {
 })
 
 // ============================================================
-// POST /sessions/:sid/messages —— 发送消息（核心：调 hermes）
+// GET /sessions/:sid/messages/:mid —— 单条 message 轮询端点（v0.3.4 新增）
+//
+//   用途：前端拿到 POST /messages 返的 pending assistant_message 后，
+//   启动 setInterval（1s）调这个端点，直到 status != 'pending' 才停。
+//
+//   鉴权：requireUser + project owner + session 归属 + message 归属（message.session_id === sid）
+//   防枚举：非 owner 一律 404
+//
+//   关键：stateless 超时兜底
+//     若 row.status='pending' 且 row.role='assistant' 且
+//        Date.now() - row.created_at.getTime() > env.CHAT_PENDING_TIMEOUT_MS
+//     则 DTO 返回 status='error'，并在 attachments 里塞 { error: 'pending 超时未响应' }
+//     —— **不**写 DB（PR4 才 UPDATE）。前端感知即可；下次轮询又算一次（幂等）。
+// ============================================================
+chatRoute.get('/sessions/:sid/messages/:mid', async (c) => {
+  const userId = userIdOrThrow(c)
+  const projectId = projectIdOrThrow(c)
+  const sid = sidOrThrow(c)
+  const mid = c.req.param('mid')
+  if (typeof mid !== 'string' || mid.length === 0) {
+    return c.json({ error: 'Bad Request', message: ':mid path param missing' }, 400)
+  }
+
+  const check = await assertProjectOwner(projectId, userId)
+  if (!check.ok) return check.response
+
+  if (!isUuid(sid)) {
+    return c.json({ error: 'Bad Request', message: 'session id must be a UUID' }, 400)
+  }
+  if (!isUuid(mid)) {
+    return c.json({ error: 'Bad Request', message: 'message id must be a UUID' }, 400)
+  }
+
+  // 校验 session 属于这个 project（防越权）
+  const sessRes = await pool.query<{ id: string }>(
+    `SELECT id FROM chat_sessions WHERE id = $1 AND project_id = $2`,
+    [sid, projectId],
+  )
+  if (sessRes.rowCount === 0) {
+    return c.json({ error: 'Not Found', message: 'chat session not found' }, 404)
+  }
+
+  // 取单条 message —— 顺带校验 message.session_id === sid（防越权：拿 sid A 的 mid 查 sid B）
+  const msgRes = await pool.query<ChatMessageRow>(
+    `SELECT id, session_id, role, content, attachments, status, created_at
+     FROM chat_messages
+     WHERE id = $1 AND session_id = $2`,
+    [mid, sid],
+  )
+  if (msgRes.rowCount === 0 || !msgRes.rows[0]) {
+    return c.json({ error: 'Not Found', message: 'chat message not found' }, 404)
+  }
+  const row = msgRes.rows[0]
+  const dto = messageToDto(row)
+
+  // Stateless 超时兜底：仅对 assistant + pending 生效；前端拿到 error 就停止轮询
+  // PR4 会改 DB status='error'；现在纯返回层处理，重启 / 多副本都不丢语义
+  if (
+    row.status === 'pending' &&
+    row.role === 'assistant' &&
+    row.created_at instanceof Date &&
+    Date.now() - row.created_at.getTime() > env.CHAT_PENDING_TIMEOUT_MS
+  ) {
+    const existingAttachments = (row.attachments ?? []) as unknown[]
+    return c.json(
+      {
+        message: {
+          ...dto,
+          status: 'error',
+          // 把 attachments 包成 [{ kind: 'error', error: '...' }] 跟 ready 时形态对齐
+          // —— 这里 attachments 实际还是 []（DB CHECK：pending 时必为 []），所以包到 message 上
+          // 改用顶层 error 字段，前端 attachments 是 [] 时读 message.error
+          error: 'pending 超时未响应（hermes 未在 ' + env.CHAT_PENDING_TIMEOUT_MS + 'ms 内上传产物）',
+          // 保留原 attachments（虽必为 []）
+          attachments: existingAttachments,
+        },
+      },
+      200,
+    )
+  }
+
+  return c.json({ message: dto }, 200)
+})
+
+// ============================================================
+// POST /sessions/:sid/messages —— 发送消息（v0.3.4 异步化）
 //   body: { content: string }
+//
+//   旧版（v0.3.3）：同步调 hermes → 解析 → 填 attachments → 写 assistant → 返完整结果
+//   新版（v0.3.4）：
+//     1) 鉴权 + session 归属
+//     2) 校验 body
+//     3) 写 user message（status='ready'）
+//     4) 写「空」assistant message（content='', attachments=[], status='pending'）
+//     5) 立即 200 返 { user_message, assistant_message(pending) }
+//
+//   不再同步调 hermes。Hermes 处理由 v0.3.4 引入的新流程接管：
+//     - v0.3.4 短期：gateway 同步调 hermes（POST 仍同步，但产物已写空 assistant 占位），
+//       拿到结果后 UPDATE attachments + status='ready'。这套本期（PR3+PR4）一并实现。
+//     - v0.3.4 终态：hermes 在自己工作区写盘 → 主动调 gateway POST /api/internal/hermes/upload
+//       → gateway UPDATE 填实。本期 PR4 才上；先让 POST /messages 异步语义跑通。
+//
+//   本 PR3 实际干的事：
+//     - 写空 pending assistant 后立即返 200（不调 hermes，不 UPDATE）
+//     - GET /sessions/:sid/messages/:mid 单独轮询端点会读最新 status + attachments
+//     - PR4 会加：POST 后台发 hermes / INSERT app_version / 5 分钟超时改 error
+//
+//   状态语义（前端用）：
+//     - 'pending'：assistant 占位已建，hermes 还没产物；前端渲染 skeleton + 「生成中…」
+//     - 'ready'：产物就绪；前端正常渲染 program/manifest
+//     - 'error'：超时 / 上传失败 / 校验失败；前端展示 error 态
 // ============================================================
 interface SendMessageBody {
   content?: unknown
@@ -402,11 +513,11 @@ chatRoute.post('/sessions/:sid/messages', async (c) => {
     )
   }
 
-  // ---------- 3) 存 user message ----------
+  // ---------- 3) 存 user message（同步落库，status='ready'）----------
   const userMsgInsert = await pool.query<ChatMessageRow>(
-    `INSERT INTO chat_messages (session_id, role, content, attachments)
-     VALUES ($1, 'user', $2, '[]'::jsonb)
-     RETURNING id, session_id, role, content, attachments, created_at`,
+    `INSERT INTO chat_messages (session_id, role, content, attachments, status)
+     VALUES ($1, 'user', $2, '[]'::jsonb, 'ready')
+     RETURNING id, session_id, role, content, attachments, status, created_at`,
     [session.id, content],
   )
   if (userMsgInsert.rowCount !== 1 || !userMsgInsert.rows[0]) {
@@ -417,93 +528,16 @@ chatRoute.post('/sessions/:sid/messages', async (c) => {
   }
   const userMessage = messageToDto(userMsgInsert.rows[0])
 
-  // ---------- 4) 调 hermes ----------
-  let assistantText = ''
-  let hermesMeta: {
-    latency_ms: number
-    model: string | null
-    prompt_tokens: number
-    endpoint: string
-    error: string | null
-  } = {
-    latency_ms: 0,
-    model: null,
-    prompt_tokens: 0,
-    endpoint: '',
-    error: null,
-  }
-
-  try {
-    const projectContext = await buildProjectContext(check.project, session.app_id)
-    const t0 = Date.now()
-    const chatResult = await sendChat(content, { projectContext })
-    // sendChat 内部已经算了 latencyMs（fetch + parse）；这里额外包一层是为了
-    // 即便 hermes 抛错也能拿到耗时
-    assistantText = chatResult.text
-    hermesMeta = {
-      latency_ms: chatResult.latencyMs,
-      model: chatResult.model,
-      prompt_tokens: chatResult.promptTokens,
-      endpoint: chatResult.endpoint,
-      error: null,
-    }
-    // 防止 hermesMeta 浪费 token —— 此处无操作，留给未来
-    void t0
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err)
-    const endpoint = err instanceof HermesChatError ? err.endpoint : 'unknown'
-    const status = err instanceof HermesChatError ? err.status : null
-    console.error('[chat] hermes call failed:', msg)
-    hermesMeta = {
-      latency_ms: 0,
-      model: null,
-      prompt_tokens: 0,
-      endpoint,
-      error: `[${status ?? 'n/a'}] ${truncate(msg, 500)}`,
-    }
-    assistantText = `[hermes 调用失败] ${truncate(msg, 200)}`
-  }
-
-  // ---------- 5) 解析 ===PROGRAM=== / ===MANIFEST=== ----------
-  const extracted = extractProgram(assistantText)
-  let programJs: string | null = null
-  let manifest: ReturnType<typeof extractProgram> extends infer R
-    ? R extends null
-      ? never
-      : R extends { manifest: infer M }
-        ? M
-        : never
-    : never = null as never
-  let valid = false
-  let validationError: string | undefined
-
-  if (extracted) {
-    programJs = extracted.program_js
-    manifest = extracted.manifest
-    const v = validateProgram(programJs, manifest.entry_point)
-    valid = v.valid
-    if (!valid) {
-      validationError = v.error
-    }
-  }
-
-  // ---------- 6) 存 assistant message ----------
-  //   attachments 存：program_js + manifest + valid + error + hermesMeta
-  //   整段 JSON 一次塞到 jsonb 列
-  const attachments = JSON.stringify({
-    program_js: programJs,
-    manifest: extracted ? extracted.manifest : null,
-    valid,
-    validation_error: validationError ?? null,
-    hermes_meta: hermesMeta,
-    explanation: extracted ? extracted.explanation : assistantText,
-  })
-
+  // ---------- 4) 建「空」pending assistant message（PR3 立即返的核心）----------
+  //   content='', attachments=[]，status='pending'
+  //   PR1 schema CHECK：status='pending' 时 attachments 必为 '[]'（DB 层兜底）
+  //   PR4 会用 UPDATE 把这条 message 填实（content + attachments + status='ready'/'error'）
+  //   或者 DELETE 掉重建（如果 PR4 选择 INSERT-then-UPDATE 模式）
   const asstMsgInsert = await pool.query<ChatMessageRow>(
-    `INSERT INTO chat_messages (session_id, role, content, attachments)
-     VALUES ($1, 'assistant', $2, $3::jsonb)
-     RETURNING id, session_id, role, content, attachments, created_at`,
-    [session.id, truncate(assistantText, 8000), attachments],
+    `INSERT INTO chat_messages (session_id, role, content, attachments, status)
+     VALUES ($1, 'assistant', '', '[]'::jsonb, 'pending')
+     RETURNING id, session_id, role, content, attachments, status, created_at`,
+    [session.id],
   )
   if (asstMsgInsert.rowCount !== 1 || !asstMsgInsert.rows[0]) {
     return c.json(
@@ -513,20 +547,14 @@ chatRoute.post('/sessions/:sid/messages', async (c) => {
   }
   const assistantMessage = messageToDto(asstMsgInsert.rows[0])
 
-  // ---------- 7) 返 ----------
+  // ---------- 5) 立即返 200（异步化的关键：不调 hermes）----------
+  //   注意：现在不返 program_js / manifest / valid / hermes_meta，因为还没产物
+  //   前端拿到 assistant_message（status='pending'）后启动 setInterval 轮询
+  //   GET /sessions/:sid/messages/:mid 直到 status='ready' / 'error'
   return c.json(
     {
       user_message: userMessage,
       assistant_message: assistantMessage,
-      program_js: programJs,
-      manifest: extracted ? extracted.manifest : null,
-      valid,
-      error: validationError ?? (hermesMeta.error ?? null),
-      hermes_meta: {
-        latency_ms: hermesMeta.latency_ms,
-        model: hermesMeta.model,
-        prompt_tokens: hermesMeta.prompt_tokens,
-      },
     },
     200,
   )

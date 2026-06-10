@@ -172,7 +172,7 @@ app.get('/api/v1/info', (c) =>
       materials:
         'GET /api/projects/:id/materials, POST /api/projects/:id/materials (multipart), GET /api/projects/:id/materials/:mid, GET /api/projects/:id/materials/:mid/file, DELETE /api/projects/:id/materials/:mid',
       chat:
-        'GET /api/projects/:id/chat/sessions, POST /api/projects/:id/chat/sessions, GET /api/projects/:id/chat/sessions/:sid/messages, POST /api/projects/:id/chat/sessions/:sid/messages (调 hermes)',
+        'GET /api/projects/:id/chat/sessions, POST /api/projects/:id/chat/sessions, GET /api/projects/:id/chat/sessions/:sid/messages, GET /api/projects/:id/chat/sessions/:sid/messages/:mid (v0.3.4 新增 · 单条轮询), POST /api/projects/:id/chat/sessions/:sid/messages (v0.3.4 异步化 · 立即返 pending)',
       runs:
         'POST /api/projects/:id/runs, GET /api/projects/:id/runs, GET /api/projects/:id/runs/:rid, PATCH /api/projects/:id/runs/:rid, DELETE /api/projects/:id/runs/:rid, POST/GET /api/projects/:id/runs/:rid/events, PUT/GET /api/projects/:id/runs/:rid/data[/:key]',
     },

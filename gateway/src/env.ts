@@ -55,4 +55,10 @@ export const env = {
   // dev/prod 切换的 escape hatch：false 时 internalAuth 中间件直接放行（仅 dev）
   // 默认 true，PR5 e2e 测试时若需要可临时设 false（**不要**在 prod 用）
   INTERNAL_AUTH_ENABLED: optional('INTERNAL_AUTH_ENABLED', 'true') === 'true',
+
+  // v0.3.4：chat 异步化 —— pending assistant message 多久没变就当超时
+  // PR3 当前先 GET /messages/:mid 轮询时检查 created_at，超时返回 status='error' 视图层感知
+  // PR4 才会真正改 DB status='error'；本 env 提前定好契约
+  // 默认 5 分钟 = 300_000 ms
+  CHAT_PENDING_TIMEOUT_MS: Number(optional('CHAT_PENDING_TIMEOUT_MS', '300000')),
 }

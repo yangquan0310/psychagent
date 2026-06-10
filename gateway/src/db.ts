@@ -133,6 +133,11 @@ export interface ChatMessageRow {
   role: 'user' | 'assistant' | 'system'
   content: string
   attachments: unknown
+  // v0.3.4：异步化新增（PR1 migration 加的字段）
+  // - 'pending': hermes 还没上传产物（仅 assistant 消息会出现）
+  // - 'ready': 产物已就绪或同步模式落库（user/system 永远 ready）
+  // - 'error': 上传失败 / 校验失败 / 超时（attachments 含 error 字段）
+  status: 'pending' | 'ready' | 'error'
   created_at: Date
 }
 
