@@ -76,6 +76,101 @@ Hermes skill 改动通过 bind mount 自动生效（**无需**重启 hermes 容�
 
 ---
 
+## [未发布] → v0.3.2-pre-beta审核修复集
+
+**v0.3.2 alpha → beta 第一关（审核-修复循环）撞到的资产边界违规**——
+应用 vs 数据判定标准缺失导致 .hermes/runtime + jspsych-assets误入 git。
+审计报告见 `docs/architecture-review-v0.3.2.md`。
+
+### 为什么改
+
+v0.3.2修复集（5 commit）让 alpha业务跑通后，第一关 verifier 发现：
+- **`.gitignore`注释自相矛盾** —— L64 说「白名单只放项目级沉淀」，但 L67-71 又把
+5 个 hermes runtime 文件（state.db / kanban.db / response_store.db / gateway_state.json /
+ config.yaml）白名单豁免进来了
+- **`state.db`4MB 直接进 git** ——包含 Hermes session 历史 / 对话内容 / 可能间接
+ 含被试原始作答（如果研究者用 hermes chat 处理了被试数据）
+- **`config.yaml`暴露 LLM provider 配置 + token字段** ——未来填真 token就会被 commit
+- **`frontend/public/jspsych-assets/*.js`1.1MB 进 git 但完全未使用** —— v0.3.2改走
+ unpkg CDN 后，inline路径全废，只剩 vite plugin 在假装编译期打包
+
+### 新增
+
+- **`AGENTS.md`「应用镜像化原则」**（v0.3.2-pre-beta钉死）：
+ -判定「应用」还是「数据」的第一性标准：能 bake-in 进 Docker镜像 / 不依赖 host
+ bind mount / 能从源码重建 = 应用；运行时生成 /依赖命名卷 /销毁后只能从备份恢复 = 数据
+ - **反推测试**：删 host → `docker compose up` 能拉起且业务完整？ → 是「应用」
+ - 此原则是路径判定（后面的简表 + 一句话判定）的**前置标准**——任何路径上「看起来像应用」
+ 但反推测试不过的，都按「数据」处理
+- **`docs/architecture-review-v0.3.2.md`** —— verifier审计报告（11 个检查点，含 blocker1 / major5 / minor8）
+
+###变更
+
+- **`.gitignore`**：
+ - 删除5 行白名单豁免（`.hermes/{config.yaml,state.db,kanban.db,response_store.db,gateway_state.json}`）——
+容器运行时数据，按新钉的「应用镜像化原则」判定为数据，**不**进 git
+ -保留白名单：`.gitkeep` / `skills/psych-experiment*/` / `AGENTS.md` / `SOUL.md` / `memories/`
+ - 新增 `frontend/public/jspsych-assets/` ignore规则
+- **`frontend/vite.config.ts`**：
+ -拆掉 `jsPsychResolve()`插件（编译期 inline jsPsych UMD / CSS 的入口）
+ -删 `readJsWithoutSourcemap()`工具函数（仅 inline路径用）
+ -移除 `virtual:jspsych-*`三个 virtual module钩子
+- **`frontend/src/vite-env.d.ts`**：
+ -删3 个 virtual module 类型声明（与 vite plugin配套）
+- **`frontend/src/runtime/jsPsychAssets.ts`**：
+ -整个文件删除（所有 export 都已被注释为「v0.4.x 用」，无活代码）
+- **`.hermes/skills/psychology-experiments/SKILL.md`**（m5 工作区改动）：
+ - 加3 行预防性注释：项目工作目录是 `/opt/data/workspace/<project>/`，不是
+ `/opt/data/.hermes/workspace/`；用户会改 skill；libs 用真实目录不要 symlink
+- **git tracking**：
+ - `git rm --cached`5 个 `.hermes/runtime` 文件（工作目录保留，hermes容器启动重建）
+ - `git rm --cached`3 个 `frontend/public/jspsych-assets/*` 文件（v0.4.x 真要本地化时整套重写）
+ - `git rm` `frontend/src/runtime/jsPsychAssets.ts`（已无活代码）
+
+###验证
+
+- `pnpm typecheck` ✅ backend (`tsc --noEmit`) + frontend (`vue-tsc --noEmit`) 全绿
+- `pnpm lint` —— backend / frontend缺 lint脚本（v0.3.3候选，不卡晋升）
+- `pnpm test` —— 项目未配置 vitest基础设施（v0.3.3候选）
+
+###升级指引
+
+alpha 分支新增2 个 commit：
+```
+94be5b8 docs(agents): 数据分层表上方钉死「应用镜像化」第一性原则
+af63054 fix(sandbox+git): 应用 vs 数据清理 ——拿掉违规跟踪的运行时资产
+```
+
+开发者本地拉取后**无需任何操作**——`.hermes/runtime` 文件被 untracked 后容器启动会
+自动重建（`docker compose up` 会重建 hermes 容器的 `/opt/data` bind mount状态）。
+
+###已知问题 /限制（留给 v0.3.3修）
+
+-5 个 `.hermes/runtime` 文件**已在 git 历史中**——本修复走「git rm --cached」
+最小代价路径（alpha 未推 origin，无 origin端历史泄漏），但 git history仍保留。
+ 如果未来需要彻底清洗（比如要换 forge /公开仓库），要走 `git filter-repo`
+ 重写历史
+- backend `server.ts`5 处 `process.env.X`旁路 `env.ts`（M4）—— v0.3.2修复集未动，
+留 v0.3.3
+- backend / frontend缺 `lint` / `test`脚本（m6 / m7）——留 v0.3.3
+- `db/schema.sql`缺 v0.3.2 新增列（M1）—— 见后续 v0.3.2-pre-beta 数据库迁移修复集
+
+###规划（v0.3.2 → beta候选）
+
+- [] M1：`db/schema.sql` 内联 v0.3.2 migration（让新装一把过）；或 compose.yaml改挂
+ `migrations/` 进 `initdb.d/`
+- [] M2：`scripts/migrate.sh`接入 compose / README 主流程
+- [] M4：`backend/server.ts`5 处 `process.env.X`改走 `env.ts`
+- [] M5：删 `backend/tests/e2e/*.mjs`旧 v0.3.0资产 +删 `backend/e2e-scripts/` 空目录
+- [] m1：`/health` / `/api/v1/info` 的 `version` 从 `package.json`读
+- [] m2：`compose.yaml`注释「v0.1.0」改「v0.3.2锁定版」
+- [] m6 / m7：补 backend + frontend 的 eslint flat config + vitest（可直接迁
+ `__smoke_validator.ts`）
+- [] m4：`.hermes/skills/psychology-experiments/references/`真实化进 git（`.gitignore`
+ 已白名单）
+
+
+
 ## [未发布] → v0.3.1 候选
 
 **实验大厅 + 工作台卡片化**（feature 分支 `feature/frontend-lobby-and-cards`）。
