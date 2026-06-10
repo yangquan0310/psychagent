@@ -314,6 +314,41 @@ dev 走 `compose.yaml`，prod 走 `compose.prod.yaml`。Hermes Agent **不构建
 
 ---
 
+## 远景架构（v0.4.0）
+
+> **目标版本**：v0.4.0（不是 4.0）
+> **核心架构**：**1 + N + 1 容器 compose**
+> - **1** = 应用容器（所有 web app 合并到一个容器内多进程）
+> - **N** = 依赖容器（hermes / ollama / adminer / 其他第三方）
+> - **1** = 数据容器（postgres）
+> - **网络**：所有跨容器数据交换**只走内部网络**（docker compose network），
+>   宿主机**只暴露应用容器的 1 个入口端口**（默认 5173）
+
+### 应用容器内部结构
+
+```
+app 容器（v0.4.0）
+├── nginx（统一入口，路由分发）
+│   ├── /          → studio (Vite 构建产物)
+│   ├── /admin/*   → console
+│   ├── /api/*     → gateway:4000
+│   └── /ops/*     → ops:5000
+├── studio / console / gateway / ops（4 个进程，s6-overlay 编排）
+└── nginx 反代 + s6 自动重启
+```
+
+### 现在（v0.3.x）就要遵守的约束
+
+- ✅ 应用代码**不写死** `localhost` vs `<服务名>` 差异 —— 走环境变量
+- ✅ 多 app 间互访走**配置模块**（`RUNTIME.gateway`），不直接拼 URL
+- ✅ compose 服务名**保持稳定**（v0.4.0 合并时服务名映射会简化）
+- ❌ 不假设"4 个 web 容器永远分开"
+- ❌ 不在代码里新增跨容器端口假设
+
+完整路线图见 [`docs/refactor/v0.4.0-1+N+1-architecture.md`](./docs/refactor/v0.4.0-1+N+1-architecture.md)。
+
+---
+
 ## 反馈与修订
 
 - 这份文档不是一成不变的。觉得某条规则不合理 / 过时 / 有漏洞，**直接提出来一起讨论**，确认后再修改本文件并 commit
