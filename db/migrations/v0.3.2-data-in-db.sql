@@ -8,6 +8,11 @@
 --   - 老字段（file_path / program_js）改为 nullable 保留兼容
 --
 -- 可重跑：所有 ALTER 走 IF NOT EXISTS，DELETE 0 兜底。
+--
+-- 与 db/schema.sql 同步（v0.3.2-pre-beta）：本文件字段在 schema.sql 也内联了，
+-- 新装环境跑完 schema.sql 就直接是 v0.3.2 完整 schema，不需要再跑本文件
+-- （但跑也无害，幂等）。本文件保留作为「已存在 v0.3.0/v0.3.1 DB 升级到 v0.3.2」
+-- 的增量入口，由 scripts/migrate.sh 调度。
 -- =============================================================
 
 -- ---- materials：支持 BYTEA 二进制 ----

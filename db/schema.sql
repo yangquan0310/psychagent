@@ -184,3 +184,40 @@ $$ LANGUAGE plpgsql;
 DROP TRIGGER IF EXISTS projects_touch ON projects;
 CREATE TRIGGER projects_touch BEFORE UPDATE ON projects
   FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+
+-- =============================================================
+-- v0.3.2 架构增量：业务数据全部进 postgres
+-- =============================================================
+-- 锁定 v0.3.2 架构（见 docs/ARCHITECTURE.md）：
+--   - 所有业务数据走 postgres（不再走文件系统 bind mount）
+--   - materials 用 BYTEA 存二进制（图片/音频/视频/JSON）
+--   - app_versions 用 program_html TEXT 存完整 HTML 文档
+--   - 老字段（file_path / program_js）改为 nullable 保留兼容
+--
+-- 与 db/migrations/v0.3.2-data-in-db.sql 同步：本段字段在 schema.sql 也有，
+-- 否则新装环境会缺字段（schema.sql 是新装初始化，migration 是已存在 DB
+-- 的增量）。所有 ALTER 走 IF NOT EXISTS，幂等可重跑。
+--
+-- 注意：v0.3.1 consent_text 已在上面 L45 同步；v0.3.2 是这个版本的最后一
+-- 批 schema 变更。新装环境跑完 schema.sql 就直接是 v0.3.2 完整 schema，
+-- 不需要再跑 migrations/v0.3.2-data-in-db.sql（但跑也无害，幂等）。
+-- =============================================================
+
+-- ---- materials：支持 BYTEA 二进制 ----
+ALTER TABLE materials
+  ADD COLUMN IF NOT EXISTS content_type TEXT,
+  ADD COLUMN IF NOT EXISTS data BYTEA,
+  ADD COLUMN IF NOT EXISTS size_bytes INT;
+
+-- file_path 老字段保留（nullable，兼容历史数据），新数据走 data BYTEA
+ALTER TABLE materials ALTER COLUMN file_path DROP NOT NULL;
+
+-- ---- app_versions：存完整 HTML 文档 ----
+ALTER TABLE app_versions
+  ADD COLUMN IF NOT EXISTS program_html TEXT,
+  ADD COLUMN IF NOT EXISTS program_hash TEXT,
+  ADD COLUMN IF NOT EXISTS program_size_bytes INT,
+  ADD COLUMN IF NOT EXISTS program_assets JSONB;
+
+-- program_js 老字段保留（nullable，兼容历史数据），新数据走 program_html TEXT
+ALTER TABLE app_versions ALTER COLUMN program_js DROP NOT NULL;

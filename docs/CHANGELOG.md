@@ -76,6 +76,83 @@ Hermes skill 改动通过 bind mount 自动生效（**无需**重启 hermes 容�
 
 ---
 
+## [未发布] → v0.3.2-pre-beta数据库迁移修复
+
+**新装环境 `docker compose up` 必崩 blocker**（M1 修复）——
+v0.3.2 alpha 让 `app_versions.program_html` / `materials.data BYTEA` 走 postgres，
+但 `db/schema.sql`（postgres initdb 唯一 bootstrap 源）还停留在 v0.3.0 老 schema。
+`db/migrations/v0.3.2-data-in-db.sql` 写了 ALTER 但 compose.yaml 不挂
+`migrations/`，新机器 / CI / 协作者第一次 `docker compose up -d` 起来
+postgres 会缺列，frontend ResearcherConsole 一调 publish 路由就 500
+（`column "program_html" of relation "app_versions" does not exist`）。
+
+### 为什么改
+
+按 AGENTS.md「应用镜像化原则」+ 反推测试：把 `db/migrations/` 删掉 → 重新跑
+schema.sql → 业务功能完整？ → 取决于 schema.sql 是否已经内联 v0.3.2 字段。
+**之前 schema.sql 没内联** → 数据库 schema 不是「应用」（依赖 migration 增量才
+能用）→ 不符合应用镜像化。修法：内联到 schema.sql。
+
+### 变更
+
+- **`db/schema.sql`** 末尾追加 v0.3.2 架构增量段（约 35 行）：
+ - materials: `ADD COLUMN IF NOT EXISTS content_type / data BYTEA / size_bytes`
+ + `ALTER COLUMN file_path DROP NOT NULL`
+ - app_versions: `ADD COLUMN IF NOT EXISTS program_html / program_hash /
+ program_size_bytes / program_assets JSONB` + `ALTER COLUMN program_js DROP NOT NULL`
+ - 所有 ALTER 用 `IF NOT EXISTS` 幂等
+ - 段头说明：v0.3.1 `consent_text` 已在 L45 同步；v0.3.2 是这段末尾的 ALTER；
+ 新装跑完 schema.sql 直接是 v0.3.2 完整 schema
+- **`db/migrations/v0.3.2-data-in-db.sql`** 头部加注释：本文件字段已内联到
+ schema.sql，**新装环境不需要再跑**（跑也无害，幂等）；保留作为「已存在
+ v0.3.0 / v0.3.1 DB 升级到 v0.3.2」的增量入口，由 `scripts/migrate.sh` 调度
+
+###验证
+
+新建 `schema_smoke` 临时 DB（不动现有 `psych` 数据），跑 `psql -f schema.sql`：
+
+- ✅ 10 张表全部 CREATE TABLE 成功
+- ✅ `app_versions` 11 列（v0.3.2 加 4 列：`program_html` / `program_hash` /
+ `program_size_bytes` / `program_assets`；`program_js` 已 nullable）
+- ✅ `materials` 10 列（v0.3.2 加 3 列：`content_type` / `data` bytea /
+ `size_bytes`；`file_path` 已 nullable）
+- ✅ 重跑 schema.sql 幂等：全部 `NOTICE: ... already exists, skipping` 无错
+- ✅ 重跑 v0.3.2 migration 文件在已升级 DB 上幂等无错
+- ✅ `pnpm typecheck` 全绿（backend + frontend）
+- 临时 DB 验证完已 `DROP DATABASE schema_smoke`
+
+###升级指引
+
+alpha 分支新增 commit（见 alpha `git log --oneline` 最新一条）。
+
+**无需任何额外操作**——本 commit 改的是 schema.sql，新装 / 老装环境都自动跟上
+（initdb 跑 schema.sql 包含新字段；老 DB 的 app_versions / materials ALTER
+ IF NOT EXISTS 跳过）。
+
+###已知问题 /限制（留给 v0.3.3修）
+
+- `db/migrations/v0.3.1-add-projects-consent-text.sql` **实际上已无作用**
+（`consent_text` 字段在 schema.sql L45 同步）。本修复未删它，留作「v0.3.0 →
+ v0.3.1 升级历史」；M2 接入 `scripts/migrate.sh` 主流程时一起清理
+- `scripts/migrate.sh` 的 `schema_migrations` 跟踪表 vs 实际 schema 状态可能
+ 脱钩（新装走 schema.sql 已含 v0.3.2 字段，但 `schema_migrations` 表是空的，
+ migrate.sh 不会知道 v0.3.2-data-in-db "已应用"）。**当前不卡晋升**——migrate.sh
+ 是给 v0.3.3+ 增量用的；M2 接入时统一加 schema 版本 baseline
+
+###规划（v0.3.2 → beta候选）
+
+- [x] M1：`db/schema.sql` 内联 v0.3.2 migration —— **已修**
+- [] M2：`scripts/migrate.sh` 接入 compose / README 主流程（同时清理
+ v0.3.1 consent_text migration 重复 + schema_migrations baseline）
+- [] M4：`backend/server.ts`5 处 `process.env.X`改走 `env.ts`
+- [] M5：删 `backend/tests/e2e/*.mjs`旧 v0.3.0资产 +删 `backend/e2e-scripts/` 空目录
+- [] m1：`/health` / `/api/v1/info` 的 `version` 从 `package.json`读
+- [] m2：`compose.yaml`注释「v0.1.0」改「v0.3.2锁定版」
+- [] m6 / m7：补 backend + frontend 的 eslint flat config + vitest
+- [] m4：`.hermes/skills/psychology-experiments/references/`真实化进 git
+
+---
+
 ## [未发布] → v0.3.2-pre-beta审核修复集
 
 **v0.3.2 alpha → beta 第一关（审核-修复循环）撞到的资产边界违规**——
@@ -153,12 +230,11 @@ af63054 fix(sandbox+git): 应用 vs 数据清理 ——拿掉违规跟踪的运�
 - backend `server.ts`5 处 `process.env.X`旁路 `env.ts`（M4）—— v0.3.2修复集未动，
 留 v0.3.3
 - backend / frontend缺 `lint` / `test`脚本（m6 / m7）——留 v0.3.3
-- `db/schema.sql`缺 v0.3.2 新增列（M1）—— 见后续 v0.3.2-pre-beta 数据库迁移修复集
+- `db/schema.sql`缺 v0.3.2 新增列（M1）—— **已修**（见下方数据库迁移修复段）
 
 ###规划（v0.3.2 → beta候选）
 
-- [] M1：`db/schema.sql` 内联 v0.3.2 migration（让新装一把过）；或 compose.yaml改挂
- `migrations/` 进 `initdb.d/`
+- [x] M1：`db/schema.sql` 内联 v0.3.2 migration（让新装一把过）—— 已修
 - [] M2：`scripts/migrate.sh`接入 compose / README 主流程
 - [] M4：`backend/server.ts`5 处 `process.env.X`改走 `env.ts`
 - [] M5：删 `backend/tests/e2e/*.mjs`旧 v0.3.0资产 +删 `backend/e2e-scripts/` 空目录
