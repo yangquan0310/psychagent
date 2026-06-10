@@ -43,7 +43,7 @@ jsPsych (v8.x) 是行为科学的行业标准框架。**单 HTML 文件 + jsPsyc
 >
 > **为什么 CDN 是 PsychAgent 默认**：
 > - sandbox iframe 的 CSP 已允许 https: 外部脚本（`buildHtmlSandboxSrcdoc` 的 cspMeta）
-> - frontend 早期试过把 jsPsych UMD inline 到 srcdoc，遇到 3 个真坑（class vs instance / IIFE hoist / 全局未挂 window），撤掉了
+> - studio 早期试过把 jsPsych UMD inline 到 srcdoc，遇到 3 个真坑（class vs instance / IIFE hoist / 全局未挂 window），撤掉了
 > - browser cache 之后二次加载秒级；首次加载 unpkg 几百 KB，有网络成本
 >
 > **本地 `libs/` 什么时候才用**：
@@ -219,7 +219,7 @@ on_finish: () => {
 5. **改数据出口**: 把 `displayData()` 换成自动下载或 POST
 6. **跑一遍**: 浏览器开 DevTools 走完全程,console 无报错(尤其看 Tracking Prevention 警告)
 7. **改样式**: 标题/字体/颜色,放 `<style>` 里
-8. **部署到 PsychAgent**: 直接 publish HTML 文档（POST 给 backend；sandbox iframe 走 CDN 加载 jsPsych）
+8. **部署到 PsychAgent**: 直接 publish HTML 文档（POST 给 gateway；sandbox iframe 走 CDN 加载 jsPsych）
 9. **离线分发（可选）**: 把整个 `psychology-experiments/` 目录打成 zip + 先跑 `setup-local-libs.sh` 装 libs，被试双击 `templates/...html` 即可
 
 ## 离线分发（U 盘 / 无网实验室）：libs 装到项目根（真实目录，不用软链）
@@ -236,11 +236,11 @@ bash /opt/data/skills/psychology-experiments/scripts/setup-local-libs.sh
 
 **为什么不用 symlink**（常见误用）：symlink 在 Windows、跨设备、zip 分发时会断链；用户要求"直接移动过去"——libs 作为真实目录随项目走，分发零依赖。skill 只维护 `scripts/setup-local-libs.sh` 作为可重跑的下载入口，不留 `libs/` 在 skill 内部（避免脚本默认路径歧义）。
 
-> ⚠️ **v0.3.2 架构变更**：PsychAgent 平台**不再**走 `/opt/data/.hermes/workspace/<project>/` 文件系统路径——所有 hermes 生成的 HTML 文档由 backend 接收后存 **postgres `app_versions.program_html` TEXT 列**。sandbox iframe 通过 `GET /api/app-versions/:id/program` 拉取，CSP 允许 https: 外部脚本，HTML 直接用 unpkg CDN 引用 jsPsych / plugins（不走 frontend inline 路径——inline 路径已被撤，3 个 UMD 坑绕不过去）。HTML 中引用 `../libs/...` 仍 OK 但**离线分发场景才用得上**。详见 `docs/ARCHITECTURE.md`。
+> ⚠️ **v0.3.2 架构变更**：PsychAgent 平台**不再**走 `/opt/data/.hermes/workspace/<project>/` 文件系统路径——所有 hermes 生成的 HTML 文档由 gateway 接收后存 **postgres `app_versions.program_html` TEXT 列**。sandbox iframe 通过 `GET /api/app-versions/:id/program` 拉取，CSP 允许 https: 外部脚本，HTML 直接用 unpkg CDN 引用 jsPsych / plugins（不走 studio inline 路径——inline 路径已被撤，3 个 UMD 坑绕不过去）。HTML 中引用 `../libs/...` 仍 OK 但**离线分发场景才用得上**。详见 `docs/ARCHITECTURE.md`。
 
 ## v0.3.2+ 输出契约（publish 端硬校验）
 
-PsychAgent backend 的 `POST /api/apps/:id/publish` 在写入 `program_html` 前会跑**最小可运行性校验**，**不满足则直接 400 拒收**（不会被写入 DB、不会出现在被试端）。硬约束如下，**任何 publish 必须全部满足**：
+PsychAgent gateway 的 `POST /api/apps/:id/publish` 在写入 `program_html` 前会跑**最小可运行性校验**，**不满足则直接 400 拒收**（不会被写入 DB、不会出现在被试端）。硬约束如下，**任何 publish 必须全部满足**：
 
 | # | 校验项 | 触发原因 |
 |---|--------|---------|

@@ -6,8 +6,8 @@
 >
 > **按场景分流**：
 > - **PsychAgent 平台（v0.3.2+，默认）**：CDN。HTML 用 `https://unpkg.com/jspsych@8.2.3` 等。
->   frontend 早期试过把 jsPsych UMD inline 进 srcdoc，遇到 class vs instance / IIFE hoist /
->   全局未挂 window 三类问题后撤掉了（详见 `frontend/src/runtime/postMessage.ts` 注释）。
+>   studio 早期试过把 jsPsych UMD inline 进 srcdoc，遇到 class vs instance / IIFE hoist /
+>   全局未挂 window 三类问题后撤掉了（详见 `studio/src/runtime/postMessage.ts` 注释）。
 > - **线下场景（zip / U 盘 / Prolific / 教学演示）**：本参考主推的**本地**才适用。
 >
 > 下表是**线下场景**的推荐，跟 PsychAgent 平台无关。

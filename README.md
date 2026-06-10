@@ -4,9 +4,9 @@
 >
 > **底层 AI Agent 引擎采用 [Nous Research Hermes Agent](https://github.com/NousResearch/hermes-agent)**（28.4k+ Star，MIT 开源），本项目在其之上做心理学实验/问卷的二次开发。
 >
-> **两个 web app**：
-> - **frontend**（Vue 3）—— 给**被试 / 研究者**用，主要调 Hermes Agent 完成任务
-> - **admin-web**（Vue 3，v0.1.1 规划）—— 给**运维管理员**用，直接读 DB + 调管理 API
+> **两个 web app**（v0.3.3 起按业务角色命名）：
+> - **studio**（Vue 3）—— 给**被试 / 研究者**用，主要调 Hermes Agent 完成任务
+> - **console**（Vue 3，v0.1.1 规划）—— 给**运维管理员**用，直接读 DB + 调管理 API
 
 ---
 
@@ -29,7 +29,7 @@
 
 > 📌 **v0.3.2 架构定型**（应用与数据分离）：完整架构决策、卷布局、容器访问矩阵见 **[`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md)**。
 >
-> **简版**：所有业务数据（被试作答、materials 二进制、app_versions.program_html）走 **postgres**。应用 = frontend / backend / hermes / ollama / postgres 5 容器 + 命名卷。dev 用 bind mount，prod 用命名卷/服务器挂载点。
+> **简版**：所有业务数据（被试作答、materials 二进制、app_versions.program_html）走 **postgres**。应用 = studio / gateway / hermes / ollama / postgres 5 容器 + 命名卷。dev 用 bind mount，prod 用命名卷/服务器挂载点。
 
 ```
                             用户端（被试 / 研究者）            管理员端（运维）
@@ -43,8 +43,8 @@
 │                       node:22-alpine + pnpm workspace                            │
 │                                                                                  │
 │   ┌────────────┐  localhost  ┌────────────┐        (v0.1.1 规划)                  │
-│   │  frontend  │ ◄────────► │  backend   │       ┌────────────┐  ┌────────────┐  │
-│   │  Vite      │  :5173/:4k │  Node API  │       │ admin-web  │◄►│admin-backend│ │
+│   │   studio   │ ◄────────► │  gateway   │       ┌────────────┐  ┌────────────┐  │
+│   │  Vite      │  :5173/:4k │  Node API  │       │  console   │◄►│    ops     │ │
 │   │  :5173     │            │  :4000     │       │  Vue 3     │  │ Node API   │ │
 │   └────────────┘            └─────┬──────┘       │  :5174     │  │  :5000     │ │
 │                                  │               └────────────┘  └─────┬──────┘ │
@@ -74,8 +74,8 @@
                          │ (项目级白名单进 git)
 ```
 
-> dev 阶段把 `frontend` + `backend` 合并到一个 `psych-dev` 容器内并行跑（concurrently）。
-> **`admin-web` / `admin-backend` 是 v0.1.1 规划子包**——目前还没起，目录预留，路由在 `compose.yaml` 里规划。
+> dev 阶段把 `studio` + `gateway` 合并到一个 `psych-dev` 容器内并行跑（concurrently）。
+> **`console` / `ops` 是 v0.1.1 规划子包**——目前还没起，目录预留，路由在 `compose.yaml` 里规划。
 > **hermes 是独立容器**（Nous Research 开源镜像），端口 8642 Gateway，数据持久化到 `.hermes/` 目录。
 > 项目级沉淀（skills / AGENTS.md / USER.md）走 git 白名单进 `.hermes/`，跟容器运行时数据分层存放。
 
@@ -83,17 +83,17 @@
 
 | 服务         | 镜像 / 技术栈                   | 主机端口    | 容器内端口 | 用途                              |
 | ------------ | ------------------------------- | ----------- | ---------- | --------------------------------- |
-| `dev.frontend`  | node:22-alpine + Vite + Vue 3  | **5173**    | 5173       | 用户 web app（被试 / 研究者）     |
-| `dev.backend`   | node:22-alpine + Hono + TS     | **4000**    | 4000       | 用户业务 API（调 Hermes + 落库）  |
-| `dev.backend`   | 同上                            | **9229**    | 9229       | backend Node inspector            |
-| `admin-web`     | node:22-alpine + Vite + Vue 3（v0.1.1 规划） | **5174**    | 5174       | 运维 web app（暂未实现）          |
-| `admin-backend` | node:22-alpine + Node + TS（v0.1.1 规划）    | **5000**    | 5000       | 运维管理 API（直连 postgres）      |
+| `dev.studio`    | node:22-alpine + Vite + Vue 3  | **5173**    | 5173       | studio 主 web（被试 / 研究者）   |
+| `dev.gateway`   | node:22-alpine + Hono + TS     | **4000**    | 4000       | 业务 API gateway（调 Hermes + 落库） |
+| `dev.gateway`   | 同上                            | **9229**    | 9229       | gateway Node inspector            |
+| `console`       | node:22-alpine + Vite + Vue 3（v0.1.1 规划） | **5174**    | 5174       | console 运维 web app（暂未实现） |
+| `ops`           | node:22-alpine + Node + TS（v0.1.1 规划）    | **5000**    | 5000       | 运维管理 API（直连 postgres）    |
 | `hermes`        | **nousresearch/hermes-agent**   | **8642**    | 8642       | AI Agent Gateway（上游开源镜像）  |
 | `postgres`      | postgres:16-alpine              | **5432**    | 5432       | 主数据存储（用户端 + 管理员端共用） |
 | `ollama`        | ollama/ollama:latest            | **11434**   | 11434      | 本地 LLM 推理                     |
 | `adminer`       | adminer:latest                  | **8080**    | 8080       | 数据库管理 UI（开发期）            |
 
-> dev 容器内 frontend + backend 通过 `localhost` 互访；dev ↔ hermes / postgres / ollama 走服务名。
+> dev 容器内 studio + gateway 通过 `localhost` 互访；dev ↔ hermes / postgres / ollama 走服务名。
 > 宿主机所有端口用 `localhost:<port>` 访问。
 
 ---
@@ -106,16 +106,16 @@ experiment-app/
 ├── compose.prod.yaml       # 生产编排（4 个独立容器）
 ├── .env                    # 环境变量（DB 凭据等）
 ├── package.json            # monorepo 根 —— dev 容器从这里启动 concurrently
-├── pnpm-workspace.yaml     # 把 frontend + backend 串成 workspace
+├── pnpm-workspace.yaml     # 把 studio + gateway 串成 workspace
 ├── README.md               # ← 你正在看的文件
 ├── AGENTS.md               # AI Agent / 协作者规范
-├── frontend/               # 用户 web app — Vue 3 + Vite + TS
+├── studio/                 # 主 web app — Vue 3 + Vite + TS
 │                            #   主要功能：调 Hermes Agent 完成任务
-├── backend/                # 用户业务 API — Hono + TS
+├── gateway/                # 业务 API — Hono + TS
 │                            #   主要功能：调 Hermes + 落库
-├── admin-web/              # 运维 web app — Vue 3 + Vite + TS（v0.1.1 规划）
+├── console/                # 运维 web app — Vue 3 + Vite + TS（v0.1.1 规划）
 │                            #   主要功能：读 DB + 调管理 API
-├── admin-backend/          # 运维管理 API — Hono + TS（v0.1.1 规划）
+├── ops/                    # 运维管理 API — Hono + TS（v0.1.1 规划）
 │                            #   主要功能：直连 postgres 提供 CRUD
 └── .hermes/                # Hermes Agent 运行时数据 + 项目级沉淀
                              # 容器内 /opt/data bind mount 到 ./
@@ -124,7 +124,7 @@ experiment-app/
 ```
 
 > **数据分层原则**（详见 `AGENTS.md`）：
-> - `frontend/` `backend/` `admin-web/` `admin-backend/` 是业务代码 → 进 git
+> - `studio/` `gateway/` `console/` `ops/` 是业务代码 → 进 git
 > - `/.hermes/skills/psych-experiment/` 等白名单路径是项目级 agent 沉淀 → 进 git
 > - `/.hermes/` 其他位置（config / state.db / sessions / 锁文件）是 Nous Research 镜像运行时数据 → **不**进 git
 > - 被试数据走 postgres（**不**进 hermes 容器，**不**进 `/.hermes/`）
@@ -183,18 +183,17 @@ experiment-app/
 # 启动所有服务
 docker compose up -d
 
-# 看日志（dev 容器内三个 dev 进程用前缀区分：frontend / backend / hermes）
+# 看日志（dev 容器内三个 dev 进程用前缀区分：studio / gateway / hermes）
 docker compose logs -f dev
-
 # 单独看某个 dev 进程（用 grep）
-docker compose logs -f dev 2>&1 | Select-String "frontend"
+docker compose logs -f dev 2>&1 | Select-String "studio"
 ```
 
 首次启动会自动：
 
 - 拉取 `node:22-alpine` / `postgres:16-alpine` / `ollama` / `adminer` / **`nousresearch/hermes-agent`** 镜像（hermes 镜像较大，可能需要几分钟）
-- corepack 启用 pnpm，给 frontend + backend 一次性安装依赖（共享 pnpm store）
-- concurrently 同时启动 frontend / backend 两个 dev 进程
+- corepack 启用 pnpm，给 studio + gateway 一次性安装依赖（共享 pnpm store）
+- concurrently 同时启动 studio / gateway 两个 dev 进程
 - Hermes Agent 启动 Gateway 服务在 8642 端口
 - 启动 Postgres，按 `.env` 创建库与用户
 - 跑 `db/schema.sql` 完成 schema 初始化（v0.3.2 一把过，包含 v0.3.1 consent_text + v0.3.2 BYTEA/program_html 字段）
@@ -248,7 +247,7 @@ docker compose exec hermes hermes doctor  # 诊断
 
 ### 5. 调试后端
 
-在 `backend/.vscode/launch.json` 加入：
+在 `gateway/.vscode/launch.json` 加入：
 
 ```json
 {
@@ -292,7 +291,7 @@ docker compose exec hermes hermes doctor  # 诊断
 
 ### 前后端联调
 
-前端通过 `VITE_API_BASE_URL` 访问后端。**dev 容器内**用 `http://localhost:4000`（同容器），**生产环境**用 `http://backend:4000`（独立容器走服务名）。如遇 CORS 报错，让后端在 dev 模式下放行 `http://localhost:5173` 即可。
+前端通过 `VITE_API_BASE_URL` 访问 gateway。**dev 容器内**用 `http://localhost:4000`（同容器），**生产环境**用 `http://gateway:4000`（独立容器走服务名）。如遇 CORS 报错，让 gateway 在 dev 模式下放行 `http://localhost:5173` 即可。
 
 ---
 
@@ -311,8 +310,8 @@ docker compose restart dev
 docker compose exec dev sh
 
 # 在 dev 容器内跑单包命令
-docker compose exec dev pnpm --filter backend typecheck
-docker compose exec dev pnpm --filter frontend build
+docker compose exec dev pnpm --filter gateway typecheck
+docker compose exec dev pnpm --filter studio build
 
 # 进入基础设施容器
 docker compose exec postgres psql -U $POSTGRES_USER -d $POSTGRES_DB
@@ -330,8 +329,8 @@ docker compose down -v
 
 | 服务     | 镜像源                                                | 角色                                |
 | -------- | ----------------------------------------------------- | ----------------------------------- |
-| frontend | `frontend/Dockerfile` 自建                            | Vite build → nginx 静态服务          |
-| backend  | `backend/Dockerfile` 自建                             | pnpm build → node:alpine 跑 dist    |
+| studio   | `studio/Dockerfile` 自建                            | Vite build → nginx 静态服务          |
+| gateway  | `gateway/Dockerfile` 自建                            | pnpm build → node:alpine 跑 dist    |
 | hermes   | `nousresearch/hermes-agent:${TAG}`（上游官方镜像）     | AI Agent Gateway                    |
 
 **关键差异：**
@@ -341,7 +340,7 @@ docker compose down -v
 | 源码     | bind mount           | bake-in 镜像                |
 | 进程用户 | root                 | non-root (`1001:1001`)      |
 | 调试端口 | 全开                 | 全关                        |
-| 端口暴露 | 全开                 | 仅 frontend 8080            |
+| 端口暴露 | 全开                 | 仅 studio 8080              |
 | adminer  | 有                   | 无                          |
 | hermes 镜像 | 上游 nousresearch/hermes-agent:latest | `${TAG}` 拉上游 |
 
@@ -358,15 +357,15 @@ curl http://localhost:8080/health
 
 ## 后续路线
 
-- [ ] 初始化 `frontend/` —— Vue 3 + Vite + TypeScript + Pinia + Vue Router（**用户端**）
-- [ ] 初始化 `backend/` —— Node.js + TypeScript + Fastify/Hono + Prisma/Drizzle（**用户业务 API**）
-- [ ] 初始化 `admin-web/` —— Vue 3 + Vite + TS（**运维端**）—— 路由、表格、统计、监控
-- [ ] 初始化 `admin-backend/` —— Node.js + TS（**运维管理 API**）—— 直连 postgres
+- [ ] 初始化 `studio/` —— Vue 3 + Vite + TypeScript + Pinia + Vue Router（**用户端**）
+- [ ] 初始化 `gateway/` —— Node.js + TypeScript + Fastify/Hono + Prisma/Drizzle（**用户业务 API**）
+- [ ] 初始化 `console/` —— Vue 3 + Vite + TS（**运维端**）—— 路由、表格、统计、监控
+- [ ] 初始化 `ops/` —— Node.js + TS（**运维管理 API**）—— 直连 postgres
 - [ ] 给 hermes 加第一个项目级 skill：`/.hermes/skills/psych-experiment/`（白名单进 git）
 - [ ] 给 hermes 加项目级人格：`.hermes/AGENTS.md` + `USER.md` 覆盖（白名单进 git）
 - [ ] 设计数据库 schema（被试 / 实验 / 问卷 / 作答 / AI 对话日志 / 管理审计）
-- [ ] 打通"用户端 frontend → backend → Hermes → Ollama"端到端最小闭环
-- [ ] 打通"管理员端 admin-web → admin-backend → postgres"管理链路
+- [ ] 打通"用户端 studio → gateway → Hermes → Ollama"端到端最小闭环
+- [ ] 打通"管理员端 console → ops → postgres"管理链路
 - [ ] 补 `docs/BACKUP.md`：被试数据 + hermes-data 双卷备份/恢复/归档
 
 ---

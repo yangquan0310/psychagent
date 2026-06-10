@@ -8,9 +8,9 @@
     "node": ">=22.0.0"
   },
   "scripts": {
-    "dev": "concurrently -n frontend,backend -c blue,green \"pnpm --filter frontend dev\" \"pnpm --filter backend dev\"",
-    "dev:frontend": "pnpm --filter frontend dev",
-    "dev:backend": "pnpm --filter backend dev",
+    "dev": "concurrently -n studio,gateway -c blue,green \"pnpm --filter studio dev\" \"pnpm --filter gateway dev\"",
+    "dev:studio": "pnpm --filter studio dev",
+    "dev:gateway": "pnpm --filter gateway dev",
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
     "lint": "pnpm -r lint",

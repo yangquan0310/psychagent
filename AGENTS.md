@@ -10,8 +10,8 @@
 ## 关于本项目
 
 心理学实验 / 问卷 AI Agent 平台。**两个 web app**：
-- **frontend**（Vue 3）—— 给被试 / 研究者用，主要调 Hermes Agent 完成各种任务
-- **admin-web**（Vue 3，v0.1.1 规划）—— 给运维管理员用，直接读 DB + 调管理 API
+- **studio**（Vue 3）—— 给被试 / 研究者用，主要调 Hermes Agent 完成各种任务
+- **console**（Vue 3，v0.1.1 规划）—— 给运维管理员用，直接读 DB + 调管理 API
 
 后端 Node.js + **[Hermes Agent](https://github.com/NousResearch/hermes-agent)（Nous Research 开源镜像）** + PostgreSQL + Ollama 本地 LLM。`.hermes/` 是开发应用，用来沉淀工作流（项目级 skills / 人格 / 行为规范）。
 
@@ -42,17 +42,17 @@
 
 ### 3. 架构与集成
 
-- **不绕过 Hermes** 让后端/admin-backend 直接调 Ollama —— 所有 LLM 调用必须经 Hermes Agent Gateway（`http://hermes:8642`）
-- 容器之间互访**必须**用服务名（`postgres` / `hermes` / `ollama` / `backend` / `frontend` / `admin-web` / `admin-backend`），**禁止**用 `localhost` 或 `127.0.0.1`
-  - **例外（dev）**：v0.0.3 起 `frontend` / `backend` 合并到 `dev` 容器内单进程，容器内 dev 进程通过 `http://localhost:<port>` 互访是合规的（它们逻辑上就是同一进程的三个模块）
-  - **prod 仍走服务名**：`compose.prod.yaml` 里各 web app / backend 是独立容器，必须 `http://backend:4000` / `http://admin-backend:5000` 等
+- **不绕过 Hermes** 让 gateway/ops 直接调 Ollama —— 所有 LLM 调用必须经 Hermes Agent Gateway（`http://hermes:8642`）
+- 容器之间互访**必须**用服务名（`postgres` / `hermes` / `ollama` / `gateway` / `studio` / `console` / `ops`），**禁止**用 `localhost` 或 `127.0.0.1`
+  - **例外（dev）**：v0.0.3 起 `studio` / `gateway` 合并到 `dev` 容器内单进程，容器内 dev 进程通过 `http://localhost:<port>` 互访是合规的（它们逻辑上就是同一进程的三个模块）
+  - **prod 仍走服务名**：`compose.prod.yaml` 里各 web app / gateway 是独立容器，必须 `http://gateway:4000` / `http://ops:5000` 等
 - 不手动修改命名卷里的内容（`postgres-data` / `ollama-data` / `hermes-data`）—— 那是持久化数据，手动改 = 数据损坏
 - 不在没有备份的情况下执行 `docker compose down -v`（`down -v` 会**永久删除所有卷数据**）
 - **应用资产必须留在开发目录（host bind mount 源）**，**不**通过 `COPY` / `ADD` / bind mount 把应用代码 baked-in 进容器镜像（v0.3.2 后期应用镜像化原则）：
-  - dev 阶段：`./frontend` / `./backend` / `./db` / `./scripts` 走 bind mount 到容器，**应用代码 100% 在 host 目录**，容器镜像（`node:22-alpine` / `postgres:16-alpine`）只跑进程
+  - dev 阶段：`./studio` / `./gateway` / `./db` / `./scripts` 走 bind mount 到容器，**应用代码 100% 在 host 目录**，容器镜像（`node:22-alpine` / `postgres:16-alpine`）只跑进程
   - 不写 Dockerfile 把源码 `COPY` 进镜像（哪怕是多阶段构建的 build 阶段）—— `docker compose build` 后改代码 = rebuild 镜像，违反 dev 阶段"改代码直接生效"的快速迭代约定
   - 不把 `.env` / `package.json` / `pnpm-lock.yaml` / `*.ts` / `*.sql` 持久化进容器层（容器层 = 不可变）
-  - **prod 例外**（v0.3.2 后期）`compose.prod.yaml` 各服务独立 Dockerfile + 镜像化部署是允许的（每个 web app / backend 一个镜像），但 dev 仍走 bind mount
+  - **prod 例外**（v0.3.2 后期）`compose.prod.yaml` 各服务独立 Dockerfile + 镜像化部署是允许的（每个 web app / gateway 一个镜像），但 dev 仍走 bind mount
   - 判定反推：删 host 应用目录 + 容器能正常拉起业务？→ 是「应用」应该 bind mount；删 host + 容器业务跑不通？→ 是「配置」应该走 `.env` 注入
 
 ### 4. 代码与依赖
@@ -89,7 +89,7 @@
 ### 工程实践
 
 - **容器优先**：所有开发、运行、调试在 Docker 容器内完成
-- **TypeScript 全栈**：`frontend` / `backend` 一律 TypeScript（hermes 走 Nous Research 上游 Python，不在本项目 TypeScript 约束范围）
+- **TypeScript 全栈**：`studio` / `gateway` 一律 TypeScript（hermes 走 Nous Research 上游 Python，不在本项目 TypeScript 约束范围）
 - **包管理**：统一 pnpm，由 corepack 启用，不混用 npm / yarn
 - **代码进库前过三关**：`pnpm typecheck` + `pnpm lint` + `pnpm test` 全部通过
 - **小步提交**：单次 commit 聚焦一个改动，message 写"为什么"而不是"做了什么"
@@ -102,7 +102,7 @@
 - **任务非平凡时先规划**：超过 3 步 / 跨多个文件 / 涉及多个服务的任务，先写计划再动手
 - **不确定就问**：宁可在 chat 里确认 1 句，不要把错误的实现写下去
 - **完成即报告**：交付后明确说明改了什么、影响哪些服务、要不要重启容器
-- **不要重复造轮子**：先看 `frontend/`、`backend/` 里有没有现成可复用的工具；hermes 直接用 Nous Research 上游能力，不重写
+- **不要重复造轮子**：先看 `studio/`、`gateway/` 里有没有现成可复用的工具；hermes 直接用 Nous Research 上游能力，不重写
 - **不要静默扩大范围**：发现与任务相关的明显坏味道（如过期文档、错默认值）可以顺手修，但要主动告知
 
 ### 数据与研究
@@ -119,7 +119,7 @@
 
 > 🎯 **应用镜像化原则（v0.3.2-pre-beta钉死）**：判定某资产是「应用」还是「数据」的**第一性标准**——
 > - **应用**：能从源码重建、可以 bake-in 进 Docker镜像、不依赖 host bind mount即可运行的代码或配置。
-> 例：`frontend/src/`、`backend/src/`、`compose.yaml`、`Dockerfile`、`db/schema.sql`（定义）、`scripts/migrate.sh`（定义）
+> 例：`studio/src/`、`gateway/src/`、`compose.yaml`、`Dockerfile`、`db/schema.sql`（定义）、`scripts/migrate.sh`（定义）
 > - **数据**：运行时由应用生成、依赖 host bind mount 或命名卷持久化、销毁后**只能**从备份或外部源恢复的资产。
 > 例：postgres业务表、materials 二进制、被试作答、hermes `state.db` / `kanban.db` / `config.yaml`、ollama 模型权重
 >
@@ -127,7 +127,7 @@
 > - 能 → 是「应用」，应该进 git
 > - 不能 / 数据丢了 → 是「数据」，必须走命名卷或备份策略，**不**进 git
 >
-> 这个原则是路径判定（后面的简表 + 一句话判定）的**前置标准**——任何路径上「看起来像应用」但**反推测试**不过的，都按「数据」处理（典型反例：`frontend/public/jspsych-assets/*.js` ——文件名像应用代码，但实际是 v0.4.x离线分发预备、运行时完全走 CDN，反推测试已确认无引用方；v0.3.2-pre-beta 已按此原则拿掉 git跟踪 +拆 vite plugin）。
+> 这个原则是路径判定（后面的简表 + 一句话判定）的**前置标准**——任何路径上「看起来像应用」但**反推测试**不过的，都按「数据」处理（典型反例：`studio/public/jspsych-assets/*.js` ——文件名像应用代码，但实际是 v0.4.x离线分发预备、运行时完全走 CDN，反推测试已确认无引用方；v0.3.2-pre-beta 已按此原则拿掉 git跟踪 +拆 vite plugin）。
 
 > 📌 **v0.3.2 架构定型**：所有业务数据（被试作答、materials 二进制、app_versions.program_html）走 **postgres**。完整的应用/数据分类、卷布局、容器访问矩阵见 [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md)。
 
@@ -135,7 +135,7 @@
 
 | 类别 | 例子 | 存储位置 | 进 git？ | 备份 |
 |---|---|---|---|---|
-| **应用代码** | frontend/ backend/ admin-web/ admin-backend/ docs/ db/ compose*.yaml | 项目根子目录 | ✅ | git |
+| **应用代码** | studio/ gateway/ console/ ops/ docs/ db/ compose*.yaml | 项目根子目录 | ✅ | git |
 | **应用 · hermes 整体** | 容器运行时（state.db/kanban.db/sessions/...）+ 项目级沉淀（skills/AGENTS.md/SOUL.md/memories/） | `./.hermes`（bind mount 到 hermes 容器 `/opt/data`） | 部分（白名单沉淀进 git） | git（沉淀部分） |
 | **应用 · ollama** | 模型权重（GB） | docker 命名卷 `ollama-models` | ❌ | **不备份**（公开可重 pull） |
 | **应用 · pnpm cache** | pnpm store | docker 命名卷 `pnpm-store` | ❌ | **不备份**（可重建） |
@@ -156,7 +156,7 @@
 ```
 
 > **判定标准（一句话）**：
-> - "**业务代码**" → 写 `frontend/` `backend/` `admin-web/` `admin-backend/` `docs/` `db/`，进 git
+> - "**业务代码**" → 写 `studio/` `gateway/` `console/` `ops/` `docs/` `db/`，进 git
 > - "**项目级 agent 沉淀**"（特定 skill / 项目人格 / 行为规范） → 写 `./.hermes/skills/psych-experiment*/` `./.hermes/AGENTS.md` 等白名单路径，进 git
 > - "**Hermes Agent 自己的状态**"（state.db/kanban.db/sessions/cache/...）→ 写 `./.hermes/` 其他位置，**不**进 git（容器运行时，可重建）
 > - "**任何业务数据**"（被试作答 / 业务文件 / AI 产物 / 业务元数据）→ 写 postgres，**绝不**进 `./.hermes/`（防止被试数据污染 hermes 应用卷）
@@ -264,17 +264,17 @@
 
 | 目录 / 文件       | 内容                                  | 谁负责改动       |
 | ----------------- | ------------------------------------- | ---------------- |
-| `compose.yaml`    | Docker Compose 服务编排（dev：dev 容器跑 frontend + backend，hermes 走开源镜像独立容器） | 所有人（PR 必填）|
+| `compose.yaml`    | Docker Compose 服务编排（dev：dev 容器跑 studio + gateway，hermes 走开源镜像独立容器） | 所有人（PR 必填）|
 | `compose.prod.yaml` | 生产环境独立编排（各服务独立容器） | 全栈 / 运维 |
 | `.env`            | 环境变量（DB 凭据等）                 | 所有人（不进库） |
 | `package.json`    | monorepo 根 —— dev 容器从这里启动 concurrently | 所有人 |
-| `pnpm-workspace.yaml` | pnpm workspace 配置，串 frontend + backend | 所有人 |
+| `pnpm-workspace.yaml` | pnpm workspace 配置，串 studio + gateway | 所有人 |
 | `README.md`       | 项目介绍、架构、命令、端口            | 所有人           |
 | `AGENTS.md`       | 本文件 —— 规则文档                    | 所有人           |
-| `frontend/`        | **用户** web app（被试 / 研究者用，Vue 3）—— 主要调 Hermes Agent 完成任务 | 前端 / 全栈 |
-| `backend/`         | **用户**业务 API —— 调 Hermes + 落库到 postgres | 后端 / 全栈 |
-| `admin-web/`       | **运维管理员** web app（v0.1.1 规划，Vue 3）—— 读 DB + 调管理 API | 前端 / 全栈 |
-| `admin-backend/`   | **运维管理** API（v0.1.1 规划，Node.js）—— 直连 postgres 提供 CRUD / 配置 / 监控 | 后端 / 运维 |
+| `studio/`          | **用户** web app（被试 / 研究者用，Vue 3）—— 主要调 Hermes Agent 完成任务 | 前端 / 全栈 |
+| `gateway/`         | **用户**业务 API —— 调 Hermes + 落库到 postgres | 后端 / 全栈 |
+| `console/`         | **运维管理员** web app（v0.1.1 规划，Vue 3）—— 读 DB + 调管理 API | 前端 / 全栈 |
+| `ops/`             | **运维管理** API（v0.1.1 规划，Node.js）—— 直连 postgres 提供 CRUD / 配置 / 监控 | 后端 / 运维 |
 | `.hermes/`         | Hermes Agent 运行时数据 + 项目级沉淀（git 白名单见下文，容器数据走 bind mount 到 `/opt/data`） | 全栈 |
 | `db/`              | SQL 初始化脚本、迁移                              | 后端             |
 | `docs/`            | 设计文档、CHANGELOG、协议、备份策略、部署文档     | 研究者 / 全员    |
@@ -291,9 +291,9 @@ dev 走 `compose.yaml`，prod 走 `compose.prod.yaml`。Hermes Agent **不构建
 | -------------------------- | ------------------------------------------ | ---------------- |
 | `compose.yaml`             | 开发环境编排（dev 容器 + hermes 开源镜像）  | 所有人           |
 | `compose.prod.yaml`        | 生产环境编排（独立容器，hermes 仍用官方镜像 + `hermes-data` 卷） | 全栈 / 运维 |
-| `frontend/Dockerfile`      | 前端多阶段构建（Vite → nginx）              | 前端 / 全栈      |
-| `frontend/nginx.conf`      | 前端 nginx 配置（SPA fallback + API 反代）  | 前端 / 全栈      |
-| `backend/Dockerfile`       | 后端多阶段构建（pnpm build → node:alpine）  | 后端 / 全栈      |
+| `studio/Dockerfile`        | 前端多阶段构建（Vite → nginx）              | 前端 / 全栈      |
+| `studio/nginx.conf`        | 前端 nginx 配置（SPA fallback + API 反代）  | 前端 / 全栈      |
+| `gateway/Dockerfile`       | 后端多阶段构建（pnpm build → node:alpine）  | 后端 / 全栈      |
 | `*/.dockerignore`          | 各服务构建上下文排除                        | 跟 Dockerfile 同人 |
 | `docs/DEPLOYMENT.md`       | 部署流程 / 升级 / 回滚 / 数据持久化         | 所有人           |
 
@@ -305,9 +305,9 @@ dev 走 `compose.yaml`，prod 走 `compose.prod.yaml`。Hermes Agent **不构建
 | 源码         | bind mount               | bake-in 镜像                   |
 | 进程用户     | root                     | non-root (`1001:1001`)        |
 | node 容器数  | **1 个**（dev 容器跑 3 个 dev 进程，共享 pnpm store） | **3 个**独立容器（隔离部署） |
-| 进程间互访   | `http://localhost:<port>` | 服务名 `http://backend:4000` |
+| 进程间互访   | `http://localhost:<port>` | 服务名 `http://gateway:4000` |
 | 调试端口     | 全开（9229/9230）        | 全关                          |
-| 端口暴露     | 全开                     | 仅 frontend 8080              |
+| 端口暴露     | 全开                     | 仅 studio 8080                |
 | adminer      | 有                       | 无                            |
 | restart      | `unless-stopped`         | `always`                      |
 | `NODE_ENV`   | `development`            | `production`                  |

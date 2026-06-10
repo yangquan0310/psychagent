@@ -12,46 +12,49 @@
 #   ✗ 数据库 / LLM 端口不暴露到主机
 #   ✓ 用非 root 用户跑
 #   ✓ restart: always（生产标准）
-#   ✓ 仅 frontend 对外暴露端口
-#   ✓ 三个 node 服务**各自独立容器**（生产该独立还是独立 ——
-#     dev 阶段合并为单容器仅是开发体验优化，生产保留隔离部署）
+#   ✓ 仅 studio 对外暴露端口
+#   ✓ 两个 node 服务（studio / gateway）各自独立容器
+#     （dev 阶段合并为单容器仅是开发体验优化，生产保留隔离部署）
+#
+# 注意（v0.4.0 远景）：1+N+1 架构会把 studio + gateway 合并到单一应用容器，
+# 但 v0.3.3 阶段保留 v0.1.0 起的"独立容器"约定。
 # =============================================================
 
 services:
 
   # ===========================================================
-  # 前端 — Vue 3（构建产物由 nginx 服务）
+  # studio — Vue 3 主 web（研究者 + 被试，构建产物由 nginx 服务）
   # ===========================================================
-  frontend:
+  studio:
     build:
-      context: ./frontend
+      context: ./studio
       dockerfile: Dockerfile
-    image: experiment-app/frontend:${TAG:-latest}
-    container_name: psych-frontend-prod
+    image: experiment-app/studio:${TAG:-latest}
+    container_name: psych-studio-prod
     restart: always
     user: "1001:1001"
     ports:
-      - "8080:80"                  # 仅 frontend 对外
+      - "8080:80"                  # 仅 studio 对外
     environment:
       - NODE_ENV=production
     depends_on:
-      - backend
+      - gateway
     logging: *default-logging
     networks:
       - psych-net
 
   # ===========================================================
-  # 后端 — Node.js API
+  # gateway — Node.js 业务 API
   # ===========================================================
-  backend:
+  gateway:
     build:
-      context: ./backend
+      context: ./gateway
       dockerfile: Dockerfile
-    image: experiment-app/backend:${TAG:-latest}
-    container_name: psych-backend-prod
+    image: experiment-app/gateway:${TAG:-latest}
+    container_name: psych-gateway-prod
     restart: always
     user: "1001:1001"
-    # 不暴露端口到主机（仅 frontend nginx 反代访问）
+    # 不暴露端口到主机（仅 studio nginx 反代访问）
     expose:
       - "4000"
     env_file: .env
@@ -64,9 +67,9 @@ services:
       - HERMES_URL=http://hermes:8642
       # prod 必须显式注入强随机 JWT_SECRET ——env.ts dev 默认值仅供开发，生产不能用
       - JWT_SECRET=${JWT_SECRET}
-      # 上传目录走命名卷挂载点（与 backend 的 volumes 段一致）
+      # 上传目录走命名卷挂载点（与 gateway 的 volumes 段一致）
       - UPLOAD_MAX_BYTES=52428800  # 50 MB；data BYTEA 体积上限（v0.3.2-pre-beta B4 修复后 dev 走 BYTEA 落 DB，不再依赖 host 磁盘）  # 50 MB；如需更大再调
-      # CORS：prod frontend 在 nginx:80 → 主机 8080；如部署到 HTTPS 域名再改
+      # CORS：prod studio 在 nginx:80 → 主机 8080；如部署到 HTTPS 域名再改
       - CORS_ORIGIN=http://localhost:8080
     depends_on:
       postgres:
@@ -89,7 +92,7 @@ services:
     container_name: psych-hermes-prod
     restart: always
     # prod 不对外暴露 hermes gateway（任何能访问主机 8642 的人都能直接调 LLM，
-    # 绕过 backend 鉴权 + run_data 落库）—— 只 expose 给同网络内的 backend
+    # 绕过 gateway 鉴权 + run_data 落库）—— 只 expose 给同网络内的 gateway
     expose:
       - "8642"
     environment:

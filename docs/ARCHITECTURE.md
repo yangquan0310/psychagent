@@ -13,7 +13,7 @@
 3. **数据集中**——所有业务数据走 **postgres**
 4. **dev / prod 同架构**——dev 用 bind mount / 命名卷，prod 用命名卷 / 服务器挂载，**应用代码不变**
 5. **可扩容**——prod 把 postgres 命名卷换 NAS / S3 mount，应用代码不变
-6. **不可绕过 hermes**——backend / admin-backend 调 LLM 一律经 hermes
+6. **不可绕过 hermes**——gateway / ops 调 LLM 一律经 hermes
 
 ---
 
@@ -23,8 +23,8 @@
 
 | 组件 | 范围 | dev 存储 | prod 存储 |
 |---|---|---|---|
-| **frontend** | Vue 3 + Vite | bind mount `./frontend` | 镜像 bake-in |
-| **backend** | Node.js + Hono | bind mount `./backend` | 镜像 bake-in |
+| **studio** | Vue 3 + Vite | bind mount `./studio` | 镜像 bake-in |
+| **gateway** | Node.js + Hono | bind mount `./gateway` | 镜像 bake-in |
 | **hermes** | Nous Research 镜像 + 容器运行时 + 项目级沉淀 | bind mount `./.hermes` | bind mount 项目根 或 镜像 bake-in |
 | **ollama** | 推理引擎 + 模型权重 | docker 命名卷 `ollama-models` | 命名卷 / 服务器模型盘 |
 | **postgres** | 数据库进程 | docker 命名卷 `postgres-data` | 命名卷 / NAS / S3FS |
@@ -69,15 +69,15 @@
 
 | 容器 | 应用代码 | hermes 状态 | ollama 模型 | postgres data | 业务根 |
 |---|---|---|---|---|---|
-| **frontend** | ✅ bind mount | ❌ | ❌ | ❌（走 API）| ❌ |
-| **backend** | ✅ bind mount | ❌ | ❌ | ❌（走 DB 客户端）| ❌ |
+| **studio** | ✅ bind mount | ❌ | ❌ | ❌（走 API）| ❌ |
+| **gateway** | ✅ bind mount | ❌ | ❌ | ❌（走 DB 客户端）| ❌ |
 | **hermes** | ❌ | ✅ bind mount `./.hermes` | ❌ | ❌ | ❌ |
 | **ollama** | ❌ | ❌ | ✅ 命名卷 | ❌ | ❌ |
 | **postgres** | ❌ | ❌ | ❌ | ✅ 命名卷 `postgres-data` | ❌ |
 
 **关键边界**：
-- **frontend** 不直接碰数据，**所有访问走 API**
-- **backend** 是唯一能写业务数据的应用（除 postgres 自己）
+- **studio** 不直接碰数据，**所有访问走 API**
+- **gateway** 是唯一能写业务数据的应用（除 postgres 自己）
 - **hermes** 是唯一能调 LLM 的应用（AGENTS.md 红线）
 - **postgres** 是唯一能写 DB 的应用
 
@@ -94,8 +94,8 @@ services:
   dev:
     image: node:22-alpine
     volumes:
-      - ./frontend:/workspace/frontend
-      - ./backend:/workspace/backend
+      - ./studio:/workspace/studio
+      - ./gateway:/workspace/gateway
       - pnpm-store:/workspace/.pnpm-store
     environment:
       - DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
@@ -144,16 +144,16 @@ services:
 ### 4.1 hermes 生成程序
 
 ```
-1. 研究者在 frontend 调 hermes（"写一个 jsPsych 实验"）
-2. backend 调 hermes API（http://hermes:8642/v1/chat）
+1. 研究者在 studio 调 hermes（"写一个 jsPsych 实验"）
+2. gateway 调 hermes API（http://hermes:8642/v1/chat）
 3. hermes 返回 ===PROGRAM=== / ===MANIFEST=== 标记的文本
-4. backend 解析出 program_html + manifest
-5. backend INSERT INTO app_versions (
+4. gateway 解析出 program_html + manifest
+5. gateway INSERT INTO app_versions (
      app_id, version, program_html, manifest,
      program_hash, program_size_bytes, source_chat_id
    )
-6. backend 把 assistant message INSERT INTO chat_messages
-7. backend 返 frontend { user_message, assistant_message, manifest, valid }
+6. gateway 把 assistant message INSERT INTO chat_messages
+7. gateway 返 studio { user_message, assistant_message, manifest, valid }
 ```
 
 **关键点**：
@@ -164,26 +164,26 @@ services:
 ### 4.2 被试运行程序
 
 ```
-1. 被试点"进入实验" → frontend 跳 /experiments/:id 着陆页
+1. 被试点"进入实验" → studio 跳 /experiments/:id 着陆页
 2. 勾选知情同意 → 跳 /runs/new → POST /api/runs
-3. backend 创建 runs 行（status=active, app_version_id 锁定）
-4. frontend 调 GET /api/runs/:id/program
-5. backend SELECT app_versions.program_html → 流回
-6. frontend 喂 sandbox iframe（v3 inline 替换 jsPsych 资源）
+3. gateway 创建 runs 行（status=active, app_version_id 锁定）
+4. studio 调 GET /api/runs/:id/program
+5. gateway SELECT app_versions.program_html → 流回
+6. studio 喂 sandbox iframe（v3 inline 替换 jsPsych 资源）
 7. 被试作答 → sandbox postMessage → host → POST /api/runs/:id/data
-8. backend INSERT INTO run_data / run_events
+8. gateway INSERT INTO run_data / run_events
 9. 实验完成 → sandbox postMessage run_finished → PATCH runs.status=completed
 ```
 
 ### 4.3 研究者上传素材
 
 ```
-1. frontend POST /api/materials (multipart/form-data)
-2. backend 读 multipart buffer
-3. backend INSERT INTO materials (
+1. studio POST /api/materials (multipart/form-data)
+2. gateway 读 multipart buffer
+3. gateway INSERT INTO materials (
      project_id, kind, name, content_type, data, size_bytes, meta
    )
-4. backend 返 material id
+4. gateway 返 material id
 ```
 
 **关键点**：
@@ -249,8 +249,8 @@ ALTER TABLE app_versions ALTER COLUMN program_js DROP NOT NULL;
 | 红线 | 实现 |
 |---|---|
 | **不存 PII** | users.email 必填，display_name 可空；不存姓名/手机/IP |
-| **不存原始作答到前端 storage** | frontend 不存被试作答（走 backend API → DB） |
-| **不绕过 hermes** | backend / admin-backend 调 LLM 一律经 hermes |
+| **不存原始作答到前端 storage** | studio 不存被试作答（走 gateway API → DB） |
+| **不绕过 hermes** | gateway / ops 调 LLM 一律经 hermes |
 | **不修改被试已提交数据** | run_data / run_events 一旦写入，**不**提供 DELETE / UPDATE API（仅 SELECT） |
 | **撤回作答** | DELETE /api/runs/:id → 软删（status=abandoned）+ 删除被试标识关联（v0.3.3 实现） |
 | **知情同意** | projects.consent_text 必填，前端着陆页勾选才放行 |
@@ -281,7 +281,7 @@ ALTER TABLE app_versions ALTER COLUMN program_js DROP NOT NULL;
 |---|---|
 | **postgres 单机扛不住** | 拆 subject_data schema + 读副本（v0.4+）|
 | **GB 级视频素材** | 拆出对象存储（S3 / OSS），`materials.data` 改存 URL（v0.4+）|
-| **多服务器部署** | postgres 独立服务器，backend 多实例 + 负载均衡（v0.4+）|
+| **多服务器部署** | postgres 独立服务器，gateway 多实例 + 负载均衡（v0.4+）|
 | **embedding 搜索** | 加 `pgvector` 扩展（v0.4+）|
 | **离线环境** | ollama 模型本地 + hermes 走本地模型（已有）|
 
@@ -298,14 +298,14 @@ ALTER TABLE app_versions ALTER COLUMN program_js DROP NOT NULL;
 | 2026-06-09 | app_versions.program_html 存完整 HTML 文档 | 数据集中，避免文件 bind mount |
 | 2026-06-09 | materials.data 用 BYTEA 存二进制 | 事务一致，备份简单 |
 | 2026-06-09 | db/ 目录保留，加 scripts/migrate.sh 跑 migrations | schema 是应用代码，不是数据 |
-| 2026-06-09 | frontend pnpm jspsych 保留作 fallback | hermes libs 缺失时兜底 |
+| 2026-06-09 | studio pnpm jspsych 保留作 fallback | hermes libs 缺失时兜底 |
 
 ---
 
 ## 十、待办（v0.3.2+）
 
 - [ ] PR1（容器/compose）：`ollama-data` → `ollama-models` 重命名 + 注释清理
-- [ ] PR2（DB schema + backend + frontend + hermes skill + 文档）：核心改造
+- [ ] PR2（DB schema + gateway + studio + hermes skill + 文档）：核心改造
 - [ ] v0.3.3：scripts/migrate.sh 真正起作用
 - [ ] v0.3.3：postgres 备份脚本（pg_dump + gpg + 异地）
 - [ ] v0.4+：subject_data schema 拆分（如需）

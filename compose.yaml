@@ -2,16 +2,16 @@
 # experiment-app — 开发环境
 # =============================================================
 # 端口速查：
-#   🟡 5173   - Vue 3 前端（Vite dev）
-#   🟡 4000   - Node.js 后端 API
-#   🟡 9229   - backend Node inspector
+#   🟡 5173   - studio 主 web（Vite dev，Vue 3）
+#   🟡 4000   - gateway 业务 API（Node.js + Hono）
+#   🟡 9229   - gateway Node inspector
 #   🟡 8642   - Hermes Agent Gateway（Nous Research 开源镜像）
 #   🟡 5432   - PostgreSQL
 #   🟡 11434  - Ollama LLM
 #   🟡 8080   - Adminer
 # =============================================================
-# 架构（v0.3.2锁定版）：
-#   frontend + backend 同容器（dev 容器跑 2 进程）— v0.0.3 设计保留
+# 架构（v0.3.2 锁定 / v0.3.3 重命名）：
+#   studio + gateway 同容器（dev 容器跑 2 进程）— v0.0.3 设计保留
 #   hermes 用 Nous Research 开源镜像 nousresearch/hermes-agent:latest
 #   — 我们在它上面做心理学实验/问卷的二次开发
 #
@@ -19,10 +19,12 @@
 #   .
 #   ├── compose.yaml
 #   ├── .env
-#   ├── package.json              ← monorepo 根（frontend + backend 两子包）
+#   ├── package.json              ← monorepo 根（studio + gateway 两子包）
 #   ├── pnpm-workspace.yaml
-#   ├── frontend/                 ← Vue 3 + Vite（待填充）
-#   ├── backend/                  ← Node.js API（待填充）
+#   ├── studio/                   ← Vue 3 + Vite（研究者 + 被试合并 web）
+#   ├── gateway/                  ← Node.js API（业务 API gateway）
+#   ├── console/                  ← 运维 web（v0.1.1 规划，目录占位）
+#   ├── ops/                      ← 运维 API（v0.1.1 规划，目录占位）
 #   └── .hermes/                  ← Hermes Agent 应用（整体是应用：项目级沉淀 + 容器运行时）
 #       └── .gitkeep              ← 钉住空目录，compose bind mount 需要源目录存在
 # =============================================================
@@ -36,7 +38,7 @@ x-logging: &default-logging
 services:
 
   # ===========================================================
-  # 1. dev — frontend + backend 同容器（v0.0.3 设计保留）
+  # 1. dev — studio + gateway 同容器（v0.0.3 设计保留）
   #    🟡 5173 / 4000 / 9229
   # ===========================================================
   dev:
@@ -44,13 +46,13 @@ services:
     container_name: psych-dev
     restart: unless-stopped
     ports:
-      - "5173:5173"                # 🟡 Vite dev server
-      - "4000:4000"                # 🟡 backend API
-      - "9229:9229"                # 🟡 backend Node inspector
+      - "5173:5173"                # 🟡 studio Vite dev server
+      - "4000:4000"                # 🟡 gateway API
+      - "9229:9229"                # 🟡 gateway Node inspector
     working_dir: /workspace
     volumes:
-      - ./frontend:/workspace/frontend
-      - ./backend:/workspace/backend
+      - ./studio:/workspace/studio
+      - ./gateway:/workspace/gateway
       - pnpm-store:/workspace/.pnpm-store
       - ./package.json:/workspace/package.json:ro
       - ./pnpm-workspace.yaml:/workspace/pnpm-workspace.yaml:ro
@@ -64,8 +66,8 @@ services:
       - OLLAMA_BASE_URL=http://ollama:11434
       - HERMES_URL=http://hermes:8642
       - HERMES_PORT=8642
-      # ⚠️ fix/chat-core-flow: backend 调 hermes 必须带 Authorization header，
-      # 这里把 .env 的 HERMES_API_KEY 注入到 backend 容器。
+      # ⚠️ fix/chat-core-flow: gateway 调 hermes 必须带 Authorization header，
+      # 这里把 .env 的 HERMES_API_KEY 注入到 gateway 容器。
       - HERMES_API_KEY=${HERMES_API_KEY}
       - HOST=0.0.0.0
       # 业务：JWT 签名密钥（dev 期硬编码占位即可；prod 必须 .env 注入强随机串）
@@ -206,4 +208,4 @@ networks:
 volumes:
   postgres-data:
   ollama-data:
-  pnpm-store:                      # frontend + backend 共享 pnpm store
+  pnpm-store:                      # studio + gateway 共享 pnpm store

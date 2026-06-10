@@ -3,6 +3,51 @@
 > 记录项目层级的重大变更：架构、prompt 模板、模型选择、数据 schema、伦理边界、Agent 人格。
 > 跟 git commit 不同 —— CHANGELOG 面向"读历史的人"而不是"看 diff 的人"。
 
+## [未发布] → v0.3.3 应用重命名
+
+**v0.3.3 是一次纯重构（hotfix 级）**：4 个应用目录从技术视角（frontend / backend / admin-web / admin-backend）改成业务视角（studio / gateway / console / ops）。
+
+### 为什么改
+
+- "改一下 backend" 是哪个 backend？现在明确（业务 API = gateway）
+- 业务角色可见：studio 是给研究者的，console 是给运维的
+- 为 v0.4.0 远景架构（1+N+1 容器 compose）合并 web 容器做前置准备
+
+### 改名映射
+
+| 旧名 | 新名 | 角色 |
+|---|---|---|
+| `frontend/` | `studio/` | 研究者工作台 + 被试作答（v1 合并） |
+| `backend/` | `gateway/` | 业务 API gateway |
+| `admin-web/` | `console/` | 运维控制台（v0.1.1 规划，目录占位） |
+| `admin-backend/` | `ops/` | 运维管理 API（v0.1.1 规划，目录占位） |
+
+### 改了哪些
+
+- **目录**：`git mv` 4 个目录，console / ops 加 `.gitkeep` 占位
+- **package.json**：5 个 name 字段（studio / gateway + 2 个待启动 + 根）
+- **pnpm-workspace.yaml**：packages 列表
+- **compose.yaml / compose.prod.yaml**：服务名、容器名、镜像名、bind mount 路径、`depends_on` 引用
+- **nginx.conf**：`proxy_pass http://backend:4000/` → `http://gateway:4000/`
+- **gateway/src/server.ts**：`BACKEND_VERSION` → `GATEWAY_VERSION`，`/health` `service` 字段 + log prefix `[backend]` → `[gateway]`
+- **README / AGENTS / docs/ARCHITECTURE / docs/DEPLOYMENT / docs/CONTRIBUTING**：所有引用同步
+- **.gitignore**：`frontend/public/jspsych-assets/` → `studio/public/jspsych-assets/`
+- **.hermes/skills/psychology-experiments/**：SKILL.md 注释同步
+- **pnpm-lock.yaml**：importers 段 `backend:` → `gateway:`，`frontend:` → `studio:`
+
+### 没改什么（历史保留）
+
+- `docs/feedback/v0.3.0-pre-beta.md` / `v0.3.2-pre-beta.md`（留痕当时状态）
+- `docs/architecture-review-v0.3.2.md`（v0.3.2 时的架构 review）
+- `docs/CHANGELOG.md` 旧条目（v0.3.2 修复集等）
+- `docs/refactor/v0.3.3-app-rename.md` 计划文档本身（讲的就是 old → new）
+- `.worktrees/` 内各 worktree 路径里的引用（v0.3.3 合并后再统一改）
+
+### 验证
+
+- ✅ `git grep '\b(frontend|backend)\b'` 在非历史文件中 0 命中
+- ⚠️ 本地 `pnpm typecheck && pnpm lint && pnpm test` / `docker compose up -d` 端到端启动验证，**留给开发者实际跑**
+
 ## [未发布] → v0.3.2 修复集
 
 **v0.3.2 alpha 真跑被试端撞到的 5 个真问题**（一次完整 e2e 测试暴露）。

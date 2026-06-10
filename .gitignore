@@ -88,11 +88,11 @@ node_modules/        # 已有，但显式列出以明示
 .parcel-cache/
 .eslintcache
 
-# ---- Frontend离线分发预备（v0.4.x候选）----
-# frontend/public/jspsych-assets/ 是 v0.4.x 真要本地化 jsPsych / plugins时的
-#离线分发预留位。当前运行时全部走 unpkg CDN（backend/hermes.ts、
+# ---- Studio离线分发预备（v0.4.x候选）----
+# studio/public/jspsych-assets/ 是 v0.4.x 真要本地化 jsPsych / plugins时的
+#离线分发预留位。当前运行时全部走 unpkg CDN（gateway/hermes.ts、
 # __smoke_validator.ts、postMessage.ts 已锁定），这三个文件不参与编译/运行。
 #拆掉：v0.3.2-pre-beta同步拆 vite.config.ts 的 jsPsychResolve()插件 +
 # jsPsychAssets.ts + vite-env.d.ts 的 virtual module声明。
 # 等 v0.4.x 真要本地化时整套重写（不要直接 un-ignore +拉旧文件）。
-frontend/public/jspsych-assets/
+studio/public/jspsych-assets/

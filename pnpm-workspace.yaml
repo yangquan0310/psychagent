@@ -1,14 +1,18 @@
 # =============================================================
-# pnpm workspace — frontend + backend 两子包
+# pnpm workspace — studio + gateway 两子包
 # =============================================================
 # 范围：
-#   - frontend: Vue 3 + Vite
-#   - backend:  Node.js API
+#   - studio:  Vue 3 + Vite（研究者工作台 + 被试作答，v1 合并）
+#   - gateway: Node.js API（业务 API gateway）
+#
+# 暂未启用的子包（目录已建、占位 .gitkeep）：
+#   - console: Vue 3 + Vite（运维控制台，v0.1.1 规划）
+#   - ops:     Node.js API（运维管理 API，v0.1.1 规划）
 #
 # hermes 不在 workspace 里 —— 它是 Nous Research 开源镜像，
 # 走 docker compose 独立服务运行，数据走 ./.hermes/ 持久化。
 # =============================================================
 
 packages:
-  - 'frontend'
-  - 'backend'
+  - 'studio'
+  - 'gateway'

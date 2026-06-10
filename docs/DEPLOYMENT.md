@@ -9,40 +9,40 @@
                       互联网
                          │
                          ▼
-            ┌─────────────────────────┐
-            │  frontend (nginx:80)    │  ← 唯一对外暴露
-            │  Vue 3 静态文件 + API 反代
-            └──────────┬──────────────┘
-                       │ /api/ → backend:4000
-                       ▼
-            ┌─────────────────────────┐
-            │  backend (Node.js)      │  ← 内部网络
-            │  REST API
-            └─────┬───────────────┬───┘
-                  │               │
-                  ▼               ▼
-        ┌──────────────┐   ┌──────────────┐
-        │  hermes      │   │  postgres    │
-        │  Agent       │   │  (16-alpine) │
-        └──────┬───────┘   └──────────────┘
-               │
-               ▼
-        ┌──────────────┐
-        │  ollama      │
-        │  LLM         │
-        └──────────────┘
+             ┌─────────────────────────┐
+             │   studio (nginx:80)     │  ← 唯一对外暴露
+             │  Vue 3 静态文件 + API 反代
+             └──────────┬──────────────┘
+                        │ /api/ → gateway:4000
+                        ▼
+             ┌─────────────────────────┐
+             │  gateway (Node.js)      │  ← 内部网络
+             │  REST API
+             └─────┬───────────────┬───┘
+                   │               │
+                   ▼               ▼
+         ┌──────────────┐   ┌──────────────┐
+         │  hermes      │   │  postgres    │
+         │  Agent       │   │  (16-alpine) │
+         └──────┬───────┘   └──────────────┘
+                │
+                ▼
+         ┌──────────────┐
+         │  ollama      │
+         │  LLM         │
+         └──────────────┘
 ```
 
-**所有服务通过 `psych-net` 内部网络互访**。只有 `frontend` 暴露端口到主机。
+**所有服务通过 `psych-net` 内部网络互访**。只有 `studio` 暴露端口到主机。
 
 ## 构建
 
-frontend / backend 自己构建；**hermes 直接拉 Nous Research 官方镜像**（MIT 开源，不构建自有镜像）：
+studio / gateway 自己构建；**hermes 直接拉 Nous Research 官方镜像**（MIT 开源，不构建自有镜像）：
 
 | 服务     | 镜像源                                                | 拉取/构建命令                                                                 |
 | -------- | ----------------------------------------------------- | ------------------------------------------------------------------------------ |
-| frontend | 自建（多阶段）                                        | `docker build -t experiment-app/frontend:${TAG} ./frontend`                    |
-| backend  | 自建（多阶段）                                        | `docker build -t experiment-app/backend:${TAG} ./backend`                      |
+| studio   | 自建（多阶段）                                        | `docker build -t experiment-app/studio:${TAG} ./studio`                        |
+| gateway  | 自建（多阶段）                                        | `docker build -t experiment-app/gateway:${TAG} ./gateway`                      |
 | hermes   | `nousresearch/hermes-agent:${TAG}`（直接拉）          | `docker pull nousresearch/hermes-agent:${TAG}`                                 |
 
 ## 启动
@@ -70,10 +70,10 @@ curl http://localhost:8080/api/health  # 通过前端 nginx 反代
 TAG=v0.2.0 docker compose -f compose.prod.yaml build
 TAG=v0.2.0 docker compose -f compose.prod.yaml up -d
 
-# 优雅滚动（先 backend/hermes，再 frontend）
-TAG=v0.2.0 docker compose -f compose.prod.yaml up -d --no-deps backend
+# 优雅滚动（先 gateway/hermes，再 studio）
+TAG=v0.2.0 docker compose -f compose.prod.yaml up -d --no-deps gateway
 TAG=v0.2.0 docker compose -f compose.prod.yaml up -d --no-deps hermes
-TAG=v0.2.0 docker compose -f compose.prod.yaml up -d --no-deps frontend
+TAG=v0.2.0 docker compose -f compose.prod.yaml up -d --no-deps studio
 
 # 回滚：把 TAG 换回上一个 tag，重新 up
 TAG=v0.1.0 docker compose -f compose.prod.yaml up -d
@@ -108,8 +108,8 @@ TAG=v0.2.0 docker compose -f compose.prod.yaml build
 # 3. 滚动重启（按依赖顺序）
 TAG=v0.2.0 docker compose -f compose.prod.yaml up -d --no-deps postgres
 TAG=v0.2.0 docker compose -f compose.prod.yaml up -d --no-deps hermes
-TAG=v0.2.0 docker compose -f compose.prod.yaml up -d --no-deps backend
-TAG=v0.2.0 docker compose -f compose.prod.yaml up -d frontend
+TAG=v0.2.0 docker compose -f compose.prod.yaml up -d --no-deps gateway
+TAG=v0.2.0 docker compose -f compose.prod.yaml up -d studio
 
 # 4. 验证
 curl http://localhost:8080/health
@@ -123,12 +123,12 @@ TAG=v0.1.0 docker compose -f compose.prod.yaml up -d
 
 | 项               | dev (`compose.yaml`)         | prod (`compose.prod.yaml`)               |
 | ---------------- | ---------------------------- | ---------------------------------------- |
-| 镜像来源         | 官方基础镜像 + 上游 Hermes 镜像 | frontend/backend 自己 build / hermes 拉上游 |
+| 镜像来源         | 官方基础镜像 + 上游 Hermes 镜像 | studio/gateway 自己 build / hermes 拉上游 |
 | 源码             | bind mount                   | bake-in 镜像                              |
 | 依赖安装         | 容器启动时 `pnpm install`    | build 时 `pnpm install --frozen-lockfile`|
 | 调试端口         | 全开（9229 等）              | 全关                                     |
 | 进程用户         | root（开发省事）             | 非 root (`1001:1001`)                    |
-| 端口             | 全暴露到主机                 | 仅 frontend 暴露 8080                    |
+| 端口             | 全暴露到主机                 | 仅 studio 暴露 8080                      |
 | adminer          | 有                           | 没有                                     |
 | 重启策略         | `unless-stopped`             | `always`                                 |
 | `NODE_ENV`       | `development`                | `production`                             |

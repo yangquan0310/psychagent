@@ -28,8 +28,8 @@ git switch -c feature/<short-kebab>     # 例：feature/add-survey-schema
 **3. 写代码**。所有开发在容器内进行：
 
 ```bash
-docker compose exec backend sh
-docker compose exec frontend sh
+docker compose exec gateway sh
+docker compose exec studio sh
 docker compose exec hermes sh
 ```
 
@@ -57,7 +57,7 @@ git push origin feature/<short-kebab>
 
 | 改什么                                | 谁能改            | 流程                                       |
 | ------------------------------------- | ----------------- | ------------------------------------------ |
-| `frontend/` `backend/` 代码            | 任何人            | PR → alpha                                  |
+| `studio/` `gateway/` 代码            | 任何人            | PR → alpha                                  |
 | `.hermes/skills` `tools` `prompts` `hooks` | AI 工程师         | PR → alpha                                  |
 | `.hermes/SOUL.md`                     | AI 工程师 + 研究者 | PR + 至少 1 名研究者 review                 |
 | `.hermes/identity.json`               | AI 工程师         | PR + 至少 1 名协作者 review                 |
@@ -104,9 +104,9 @@ git push origin feature/<short-kebab>
 | ---------- | -------------------------- | ------------------------------------------- |
 | `feat`     | 新功能                     | `feat(survey): add Likert scale schema`     |
 | `fix`      | bug 修复                   | `fix(hermes): handle empty LLM response`    |
-| `refactor` | 重构（不改行为）           | `refactor(backend): extract db pool`        |
+| `refactor` | 重构（不改行为）           | `refactor(gateway): extract db pool`        |
 | `docs`     | 文档                       | `docs(agents): add data layering rule`      |
-| `style`    | 格式（不影响逻辑）         | `style(frontend): format with prettier`     |
+| `style`    | 格式（不影响逻辑）         | `style(studio): format with prettier`       |
 | `test`     | 测试                       | `test(hermes): add SOUL.md boundary tests`  |
 | `chore`    | 杂项（依赖、构建、版本）   | `chore(release): v0.1.0`                    |
 | `perf`     | 性能                       | `perf(cache): add embedding index`          |

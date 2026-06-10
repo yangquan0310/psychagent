@@ -12,7 +12,7 @@ importers:
         specifier: ^9.0.1
         version: 9.2.1
 
-  backend:
+  gateway:
     dependencies:
       '@hono/node-server':
         specifier: ^1.13.7
@@ -52,7 +52,7 @@ importers:
         specifier: ^5.7.2
         version: 5.9.3
 
-  frontend:
+  studio:
     dependencies:
       pinia:
         specifier: ^2.3.0
