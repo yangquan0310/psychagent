@@ -487,9 +487,18 @@ chatRoute.post('/sessions/:sid/messages', async (c) => {
     }
   }
 
+  // ---------- 5.5) 解析 artifact-upload marker（v0.3.x+落盘协议） ----------
+  // Hermes 在 assistantText 里会写 `artifact_id=<UUID>`，告诉 gateway
+  // "我刚刚把完整 HTML 上传到 gateway 这个 artifact 了"。
+  // gateway 把 marker 抽出来存到 attachments，前端 chat 面板按需 GET /api/app-versions/:id/program。
+  // 详细协议：docs/artifact-upload-protocol.md
+  const artifactMarker = parseArtifactMarker(assistantText)
+
   // ---------- 6) 存 assistant message ----------
-  //   attachments 存：program_js + manifest + valid + error + hermesMeta
-  //   整段 JSON 一次塞到 jsonb 列
+  // v0.3.x+ 落盘法：content 不再硬塞完整 HTML，只存短描述 + marker。
+  // 完整 HTML 在 app_versions.program_html 里，按需 GET。
+  // attachments 存：program_js + manifest + valid + error + hermesMeta + artifact_id(s)
+  const shortContent = buildShortContent(extracted, assistantText, artifactMarker)
   const attachments = JSON.stringify({
     program_js: programJs,
     manifest: extracted ? extracted.manifest : null,
@@ -497,13 +506,16 @@ chatRoute.post('/sessions/:sid/messages', async (c) => {
     validation_error: validationError ?? null,
     hermes_meta: hermesMeta,
     explanation: extracted ? extracted.explanation : assistantText,
+    // v0.3.x+ 新增：artifact 引用（Hermes 通过 artifact-upload 上传后写的 marker）
+    artifact_id: artifactMarker.artifact_id ?? null,
+    artifact_ids: artifactMarker.artifact_ids ?? null,
   })
 
   const asstMsgInsert = await pool.query<ChatMessageRow>(
     `INSERT INTO chat_messages (session_id, role, content, attachments)
      VALUES ($1, 'assistant', $2, $3::jsonb)
      RETURNING id, session_id, role, content, attachments, created_at`,
-    [session.id, truncate(assistantText, 8000), attachments],
+    [session.id, shortContent, attachments],
   )
   if (asstMsgInsert.rowCount !== 1 || !asstMsgInsert.rows[0]) {
     return c.json(
@@ -537,4 +549,73 @@ chatRoute.post('/sessions/:sid/messages', async (c) => {
 // ============================================================
 function truncate(s: string, max: number): string {
   return s.length <= max ? s : `${s.slice(0, max)}…`
+}
+
+// ============================================================
+// 工具：v0.3.x+ artifact-upload marker 解析（docs/artifact-upload-protocol.md）
+// ============================================================
+/**
+ * 解析 Hermes 写在 chat content 里的 artifact_id 引用 marker。
+ * 格式（详见协议文档 §2.2）：
+ *   artifact_id=<UUID>
+ * 允许多 marker（多版本号场景），但通常只有第一个。
+ *
+ * @returns artifact_id 为第一个 marker；artifact_ids 为所有 marker；null 表示没找到
+ */
+function parseArtifactMarker(text: string): { artifact_id: string | null; artifact_ids: string[] | null } {
+  // 严格 UUID 形式（4-2-2-2-6 hex），大小写不敏感
+  const re = /artifact_id=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/gi
+  const matches = text.match(re)
+  if (!matches || matches.length === 0) {
+    return { artifact_id: null, artifact_ids: null }
+  }
+  // 抽出 UUID 部分（去掉 artifact_id= 前缀），去重保序
+  const uuids: string[] = []
+  const seen = new Set<string>()
+  for (const m of matches) {
+    const eq = m.indexOf('=')
+    const uuid = eq >= 0 ? m.slice(eq + 1).toLowerCase() : m.toLowerCase()
+    if (!seen.has(uuid)) {
+      seen.add(uuid)
+      uuids.push(uuid)
+    }
+  }
+  return {
+    artifact_id: uuids[0] ?? null,
+    artifact_ids: uuids.length > 0 ? uuids : null,
+  }
+}
+
+/**
+ * 构造 assistant message.content 短描述。
+ * v0.3.x+ 落盘法：
+ *  - 若有 programJs：取 explanation（剥离了 ===PROGRAM=== 代码块），保留对话文本 + marker，避免 HTML 塞 content。
+ *  - 若无 programJs（纯文本问答场景）：truncate 到 8000 字符保兼容。
+ */
+function buildShortContent(
+  extracted: ReturnType<typeof extractProgram>,
+  assistantText: string,
+  marker: { artifact_id: string | null; artifact_ids: string[] | null },
+): string {
+  if (extracted) {
+    // 有 program 时：explanation 是剥离后的对话文本（来自 manifestExtractor）
+    // 末尾追加 artifact marker 行，方便前端 chat 面板直接展示引用。
+    const base = (extracted.explanation ?? '').trim()
+    const lines: string[] = []
+    if (base.length > 0) lines.push(base)
+    if (marker.artifact_id) {
+      lines.push('')
+      lines.push(`--- artifact 已上传到 gateway ---`)
+      lines.push(`artifact_id=\${marker.artifact_id}`)
+      if (marker.artifact_ids && marker.artifact_ids.length > 1) {
+        for (let i = 1; i < marker.artifact_ids.length; i++) {
+          const id = marker.artifact_ids[i]
+          if (id) lines.push(`artifact_id=\${id}`)
+        }
+      }
+    }
+    return truncate(lines.join('\n'), 8000)
+  }
+  // 无 program：纯文本问答场景，截断到 8KB 保持历史行为
+  return truncate(assistantText, 8000)
 }
