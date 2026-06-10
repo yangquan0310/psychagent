@@ -6,6 +6,20 @@
 node_modules/
 .pnpm-store/
 
+# ---- pnpm lock / workspace（运行时由 pnpm 生成，不进 git）----
+# monorepo 根的 pnpm-lock.yaml 是 single source of truth（**例外**：保留在 git）
+# 子目录（gateway/ / studio/ / console/ / ops/）里出现的 pnpm-lock.yaml / pnpm-workspace.yaml
+# 是错误产物（典型场景：用 `docker run -v <subdir>:/app` 跑 pnpm install，
+# pnpm 误以为子目录是独立项目，生成 subdir/pnpm-lock.yaml）
+# 一律 ignore，确保 monorepo 锁文件唯一
+# 注：根 pnpm-lock.yaml 显式保留（! 前缀），其它子目录 lock 全 ignore
+!**/pnpm-lock.yaml
+*/pnpm-lock.yaml
+**/pnpm-lock.yaml
+!**/pnpm-workspace.yaml
+*/pnpm-workspace.yaml
+**/pnpm-workspace.yaml
+
 # ---- Environment / Secrets ----
 .env
 .env.local
