@@ -114,9 +114,13 @@ authRoute.post('/register', async (c) => {
     row = result.rows[0]
   } catch (err) {
     if (isUniqueViolation(err)) {
+      // v0.3.2-pre-beta M3 修复：邮箱重复返 401 + 模糊 message（防枚举）
+      // 对齐 login：登录 / 注册两条路径在"用户存在 / 不存在"语义上完全不可区分
+      // 加 50-200ms 随机延迟（防御性时序枚举）—— bcrypt(10) 自带 60-100ms 成本，足以平滑时序
+      await new Promise((r) => setTimeout(r, 50 + Math.floor(Math.random() * 150)))
       return c.json(
-        { error: 'Conflict', message: `email '${emailRaw}' already registered` },
-        409,
+        { error: 'Unauthorized', message: GENERIC_AUTH_FAIL },
+        401,
       )
     }
     throw err

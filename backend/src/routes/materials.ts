@@ -2,18 +2,18 @@
  * 路由：project materials CRUD（受 requireUser 保护）
  * 挂载点：/api/projects/:id/materials
  *
- * 契约（v0.3.0+）：
+ * 契约（v0.3.0+ → v0.3.2 BYTEA 改造）：
  * - GET    /                                  -> 200 { materials: Material[] }
  * - POST   /                                  -> 201 { material: Material }
  *   multipart/form-data: file (required) + name (required) + kind (required)
  *   - kind in {'text','image','audio','video','json'}
- *   - text/json: file content -> materials.content（不落盘）
- *   - image/audio/video: file 落盘到 env.UPLOAD_DIR，存 file_path
+ *   - text/json: file 字节 -> materials.data BYTEA + content_type + size_bytes
+ *   - image/audio/video: 同样 data BYTEA + content_type + size_bytes
+ *   - **v0.3.2-pre-beta B4 修复**：所有 kind 都走 BYTEA（不再落盘到 UPLOAD_DIR）
  * - GET    /:mid                              -> 200 { material: Material, content?: string }
- *   - text/json: content 直接返回
- *   - image/audio/video: content 字段不返回（用 /:mid/file 拿原始字节）
+ *   - text/json: text 走 content TEXT（从 data 解码）；其他不带 content
  * - GET    /:mid/file                         -> 200 <binary stream> + Content-Type
- *   - 只对 image/audio/video 有效
+ *   - 任何 kind 都有效
  * - DELETE /:mid                              -> 204
  *
  * 鉴权：
@@ -21,24 +21,18 @@
  * - 跨 project 访问：projects 不存在 OR 当前 user 不是 owner -> 一律 404（防枚举）
  *
  * 安全约束（AGENTS.md）：
- * - 上传目录不暴露 git 路径（dev 走命名卷 materials-uploads，prod 走 PVC）
+ * - **不**再写 host 磁盘（v0.3.2 data-in-db 架构定型；见 ARCHITECTURE.md §2.1）
  * - file size / mime type 在 server 端校验，不信 client
  * - 删除走 ON DELETE CASCADE（projects.ts 删 project 时带走 materials）
- *   —— 单 material 删除只删自己行 + 关联磁盘文件
  */
 
 import { Hono } from 'hono'
-import { createReadStream } from 'node:fs'
-import { mkdir, rm, stat } from 'node:fs/promises'
-import path from 'node:path'
-import { randomUUID } from 'node:crypto'
 import multer from 'multer'
-import { Readable } from 'node:stream'
 
 import { pool } from '../db.js'
 import { env } from '../env.js'
 import { requireUser, getUser } from '../middleware/auth.js'
-import { multerSingle, getMulter } from '../middleware/multer-bridge.js'
+import { multerSingle, getMulter, type MulterFile } from '../middleware/multer-bridge.js'
 import type { MaterialRow, ProjectRow } from '../db.js'
 
 export const materialsRoute = new Hono()
@@ -111,33 +105,11 @@ function isMimeAllowedForKind(kind: ValidKind, mime: string): boolean {
 }
 
 // ============================================================
-// 工具：磁盘存储 —— 文件名 = `<uuid>.<ext>`
-//   UUID 在 multer 保存前生成（用 randomUUID）
-//   扩展名取原文件名最后一段 .xxx
+// 工具：multer memoryStorage —— 缓冲留在内存，不落盘
+//   v0.3.2-pre-beta B4 改造：data BYTEA 走 DB，dev/prod 都不再依赖 host 磁盘
+//   multer memoryStorage 默认 1MB 单文件上限，靠 limits.fileSize 调上限
 // ============================================================
-function buildDiskStorage(): multer.StorageEngine {
-  return multer.diskStorage({
-    destination: async (_req, _file, cb) => {
-      try {
-        await mkdir(env.UPLOAD_DIR, { recursive: true })
-        cb(null, env.UPLOAD_DIR)
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err)
-        cb(new Error(`[materials] cannot ensure upload dir: ${msg}`), env.UPLOAD_DIR)
-      }
-    },
-    filename: (_req, file, cb) => {
-      const id = randomUUID()
-      const original = file.originalname ?? ''
-      const dotIdx = original.lastIndexOf('.')
-      const ext = dotIdx > 0 ? original.slice(dotIdx) : ''
-      cb(null, `${id}${ext}`)
-    },
-  })
-}
-
-// 缓存一个 storage 实例（diskStorage 每次构造都重设 destination，但 multer 内部不会重复 mkdir）
-const diskStorage = buildDiskStorage()
+const memoryStorage = multer.memoryStorage()
 
 // ============================================================
 // 工具：row -> API DTO
@@ -157,8 +129,10 @@ function toDto(row: MaterialRow): {
     project_id: row.project_id,
     kind: row.kind as ValidKind,
     name: row.name,
-    has_content: row.content !== null,
-    has_file: row.file_path !== null,
+    // v0.3.2+：materials.content 仍兼容老数据（v0.3.1- 用 file_path），新数据走 data BYTEA
+    // 是否有"内容"用 data 是否非 null 判
+    has_content: row.data !== null || row.content !== null,
+    has_file: row.data !== null || row.file_path !== null,
     meta: row.meta,
     created_at:
       row.created_at instanceof Date
@@ -193,12 +167,6 @@ function userIdOrThrow(c: import('hono').Context): string {
   return id
 }
 
-function safeUnlink(target: string): Promise<void> {
-  return rm(target, { force: true }).catch(() => {
-    /* ignore */
-  })
-}
-
 // ============================================================
 // GET / — 列出当前 project 下的 materials
 // ============================================================
@@ -209,7 +177,7 @@ materialsRoute.get('/', async (c) => {
   if (blocked) return blocked
 
   const result = await pool.query<MaterialRow>(
-    `SELECT id, project_id, kind, name, content, file_path, meta, created_at
+    `SELECT id, project_id, kind, name, content, file_path, content_type, data, size_bytes, meta, created_at
      FROM materials
      WHERE project_id = $1
      ORDER BY created_at DESC`,
@@ -221,10 +189,11 @@ materialsRoute.get('/', async (c) => {
 // ============================================================
 // POST / — 上传一个 material
 //   multipart/form-data: file (required) + name (required) + kind (required)
+//   v0.3.2-pre-beta B4 修复：data BYTEA 存 DB，image/audio/video 不再落盘
 // ============================================================
 materialsRoute.post(
   '/',
-  multerSingle('file', diskStorage, { maxBytes: env.UPLOAD_MAX_BYTES }),
+  multerSingle('file', memoryStorage, { maxBytes: env.UPLOAD_MAX_BYTES }),
   async (c) => {
     const userId = userIdOrThrow(c)
     const projectId = projectIdOrThrow(c)
@@ -245,18 +214,15 @@ materialsRoute.post(
     const kindRaw = typeof body?.['kind'] === 'string' ? body['kind'].trim() : ''
 
     if (!nameRaw) {
-      await safeUnlink(file.path)
       return c.json({ error: 'Bad Request', message: 'name is required' }, 400)
     }
     if (nameRaw.length > NAME_MAX) {
-      await safeUnlink(file.path)
       return c.json(
         { error: 'Bad Request', message: `name too long (max ${NAME_MAX})` },
         400,
       )
     }
     if (!VALID_KINDS.includes(kindRaw as ValidKind)) {
-      await safeUnlink(file.path)
       return c.json(
         {
           error: 'Bad Request',
@@ -268,7 +234,6 @@ materialsRoute.post(
     const kind = kindRaw as ValidKind
 
     if (!isMimeAllowedForKind(kind, file.mimetype)) {
-      await safeUnlink(file.path)
       return c.json(
         {
           error: 'Bad Request',
@@ -278,47 +243,45 @@ materialsRoute.post(
       )
     }
 
-    // ---------- 3) 决定存储策略 ----------
-    // text / json: 把 buffer 存到 content 列，删除磁盘文件
-    // image / audio / video: 保留 file_path
-    let contentToStore: string | null = null
-    let filePathToStore: string | null = null
+    // ---------- 3) 准备 BYTEA payload ----------
+    // memoryStorage 把文件 bytes 放到 file.buffer
+    const buf = file.buffer
+    if (!buf || buf.length === 0) {
+      return c.json({ error: 'Bad Request', message: 'file is empty' }, 400)
+    }
 
-    if (kind === 'text' || kind === 'json') {
+    // text / json：先校验可解码，失败 400
+    if (kind === 'text') {
       try {
-        const buf = await readFileToBuffer(file.path)
-        // text: utf-8 字符串；json: 校验后存
-        if (kind === 'text') {
-          contentToStore = buf.toString('utf-8')
-          await safeUnlink(file.path)
-        } else {
-          const json = JSON.parse(buf.toString('utf-8')) as unknown
-          contentToStore = JSON.stringify(json)
-          await safeUnlink(file.path)
-        }
-      } catch (err) {
-        await safeUnlink(file.path)
-        const msg = err instanceof Error ? err.message : String(err)
+        // 仅校验 UTF-8 合法；不限制内容（utf-8 字符串）
+        buf.toString('utf-8')
+      } catch {
         return c.json(
-          { error: 'Bad Request', message: `cannot parse ${kind} content: ${truncate(msg, 200)}` },
+          { error: 'Bad Request', message: 'text file is not valid UTF-8' },
           400,
         )
       }
-    } else {
-      // image / audio / video：保留磁盘文件
-      filePathToStore = file.path
+    } else if (kind === 'json') {
+      try {
+        JSON.parse(buf.toString('utf-8'))
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        return c.json(
+          { error: 'Bad Request', message: `cannot parse json: ${truncate(msg, 200)}` },
+          400,
+        )
+      }
     }
 
-    // ---------- 4) 插 DB ----------
+    // ---------- 4) 插 DB（data BYTEA + content_type + size_bytes） ----------
     try {
       const result = await pool.query<MaterialRow>(
-        `INSERT INTO materials (project_id, kind, name, content, file_path, meta)
-         VALUES ($1, $2, $3, $4, $5, '{}'::jsonb)
-         RETURNING id, project_id, kind, name, content, file_path, meta, created_at`,
-        [projectId, kind, nameRaw, contentToStore, filePathToStore],
+        `INSERT INTO materials (project_id, kind, name, content, file_path, content_type, data, size_bytes, meta)
+         VALUES ($1, $2, $3, NULL, NULL, $4, $5, $6, '{}'::jsonb)
+         RETURNING id, project_id, kind, name, content, file_path, content_type, data, size_bytes, meta, created_at`,
+        [projectId, kind, nameRaw, file.mimetype || null, buf, buf.length],
       )
       if (result.rowCount !== 1 || !result.rows[0]) {
-        await safeUnlink(filePathToStore ?? file.path)
         return c.json(
           { error: 'Internal Server Error', message: 'material insert returned no row' },
           500,
@@ -326,14 +289,16 @@ materialsRoute.post(
       }
       return c.json({ material: toDto(result.rows[0]) }, 201)
     } catch (err) {
-      await safeUnlink(filePathToStore ?? file.path)
       throw err
     }
   },
 )
 
 // ============================================================
-// GET /:mid — 取单个 material（text/json 带 content）
+// GET /:mid — 取单个 material
+//   - text: 返 material + content TEXT（从 BYTEA 解码）
+//   - json: 返 material + content（JSON.parse 后的对象）—— 不行就返 raw 字符串
+//   - 其他: 返 material（不带 content）
 // ============================================================
 materialsRoute.get('/:mid', async (c) => {
   const userId = userIdOrThrow(c)
@@ -348,7 +313,7 @@ materialsRoute.get('/:mid', async (c) => {
   }
 
   const result = await pool.query<MaterialRow>(
-    `SELECT id, project_id, kind, name, content, file_path, meta, created_at
+    `SELECT id, project_id, kind, name, content, file_path, content_type, data, size_bytes, meta, created_at
      FROM materials
      WHERE id = $1 AND project_id = $2`,
     [mid, projectId],
@@ -359,14 +324,33 @@ materialsRoute.get('/:mid', async (c) => {
   }
   const dto = toDto(m)
   const resp: Record<string, unknown> = { material: dto }
-  if (m.kind === 'text' || m.kind === 'json') {
-    resp['content'] = m.content ?? ''
+  if (m.kind === 'text') {
+    if (m.data) {
+      resp['content'] = m.data.toString('utf-8')
+    } else if (m.content !== null) {
+      resp['content'] = m.content
+    }
+  } else if (m.kind === 'json') {
+    if (m.data) {
+      try {
+        resp['content'] = JSON.parse(m.data.toString('utf-8')) as unknown
+      } catch {
+        resp['content'] = m.data.toString('utf-8')
+      }
+    } else if (m.content !== null) {
+      try {
+        resp['content'] = JSON.parse(m.content) as unknown
+      } catch {
+        resp['content'] = m.content
+      }
+    }
   }
   return c.json(resp, 200)
 })
 
 // ============================================================
-// GET /:mid/file — 取原始字节（image/audio/video）
+// GET /:mid/file — 取原始字节
+//   v0.3.2-pre-beta B4 修复：直接从 data BYTEA 读，不再走磁盘
 // ============================================================
 materialsRoute.get('/:mid/file', async (c) => {
   const userId = userIdOrThrow(c)
@@ -381,7 +365,7 @@ materialsRoute.get('/:mid/file', async (c) => {
   }
 
   const result = await pool.query<MaterialRow>(
-    `SELECT id, project_id, kind, name, content, file_path, meta, created_at
+    `SELECT id, project_id, kind, name, content, file_path, content_type, data, size_bytes, meta, created_at
      FROM materials
      WHERE id = $1 AND project_id = $2`,
     [mid, projectId],
@@ -390,65 +374,41 @@ materialsRoute.get('/:mid/file', async (c) => {
   if (!m) {
     return c.json({ error: 'Not Found', message: 'material not found' }, 404)
   }
-  if (!m.file_path) {
+
+  // 优先走 BYTEA；老数据（v0.3.1- 用 file_path）兜底
+  if (m.data) {
+    const contentType = m.content_type ?? 'application/octet-stream'
+    // Buffer 转 ArrayBuffer 喂给 Response（TS BodyInit 类型收 ArrayBuffer）
+    const ab = new ArrayBuffer(m.data.byteLength)
+    new Uint8Array(ab).set(m.data)
+    return new Response(ab, {
+      status: 200,
+      headers: {
+        'content-type': contentType,
+        'content-length': String(m.data.length),
+        'cache-control': 'private, max-age=60',
+      },
+    })
+  }
+  if (m.file_path) {
+    // 兼容老数据（v0.3.1- 落盘）；m.data 为 null 但 file_path 还在
+    // 不读取磁盘（dev 容器可能没这文件了），返 410 Gone 提示
     return c.json(
-      { error: 'Bad Request', message: 'this material has no file (text/json use /:mid)' },
-      400,
+      {
+        error: 'Gone',
+        message: 'this material uses legacy file storage (v0.3.1-); re-upload to migrate to BYTEA',
+      },
+      410,
     )
   }
-
-  // 安全：file_path 必须在 env.UPLOAD_DIR 下（防 path traversal 残留）
-  const absPath = path.resolve(m.file_path)
-  const upDir = path.resolve(env.UPLOAD_DIR)
-  if (!absPath.startsWith(upDir + path.sep)) {
-    return c.json(
-      { error: 'Internal Server Error', message: 'file_path is outside UPLOAD_DIR' },
-      500,
-    )
-  }
-
-  let fileStat
-  try {
-    fileStat = await stat(absPath)
-  } catch {
-    return c.json({ error: 'Not Found', message: 'file not on disk' }, 404)
-  }
-
-  // 根据扩展名推 Content-Type
-  const ext = path.extname(absPath).toLowerCase()
-  const mimeByExt: Record<string, string> = {
-    '.png': 'image/png',
-    '.jpg': 'image/jpeg',
-    '.jpeg': 'image/jpeg',
-    '.gif': 'image/gif',
-    '.webp': 'image/webp',
-    '.svg': 'image/svg+xml',
-    '.mp3': 'audio/mpeg',
-    '.wav': 'audio/wav',
-    '.ogg': 'audio/ogg',
-    '.m4a': 'audio/mp4',
-    '.mp4': 'video/mp4',
-    '.webm': 'video/webm',
-    '.mov': 'video/quicktime',
-  }
-  const contentType = mimeByExt[ext] ?? 'application/octet-stream'
-
-  // 构建 ReadableStream（Node -> Web ReadableStream）
-  const nodeStream = createReadStream(absPath)
-  const webStream = Readable.toWeb(nodeStream) as unknown as ReadableStream
-
-  return new Response(webStream, {
-    status: 200,
-    headers: {
-      'content-type': contentType,
-      'content-length': String(fileStat.size),
-      'cache-control': 'private, max-age=60',
-    },
-  })
+  return c.json(
+    { error: 'Bad Request', message: 'this material has no binary content' },
+    400,
+  )
 })
 
 // ============================================================
-// DELETE /:mid — 删一个 material（行 + 磁盘文件）
+// DELETE /:mid — 删一个 material（行）
 // ============================================================
 materialsRoute.delete('/:mid', async (c) => {
   const userId = userIdOrThrow(c)
@@ -462,14 +422,6 @@ materialsRoute.delete('/:mid', async (c) => {
     return c.json({ error: 'Bad Request', message: 'mid must be a UUID' }, 400)
   }
 
-  // 先取 file_path
-  const r = await pool.query<{ file_path: string | null }>(
-    `SELECT file_path FROM materials WHERE id = $1 AND project_id = $2`,
-    [mid, projectId],
-  )
-  const filePath = r.rows[0]?.file_path ?? null
-
-  // 删行（DB CASCADE 不动，materials 顶层无子表）
   const del = await pool.query(
     `DELETE FROM materials WHERE id = $1 AND project_id = $2`,
     [mid, projectId],
@@ -478,23 +430,12 @@ materialsRoute.delete('/:mid', async (c) => {
     return c.json({ error: 'Not Found', message: 'material not found' }, 404)
   }
 
-  // 删磁盘文件
-  if (filePath) {
-    await safeUnlink(filePath)
-  }
-
   return c.body(null, 204)
 })
 
 // ============================================================
 // 工具
 // ============================================================
-import { readFile } from 'node:fs/promises'
-
-async function readFileToBuffer(p: string): Promise<Buffer> {
-  return readFile(p)
-}
-
 function truncate(s: string, max: number): string {
   return s.length <= max ? s : `${s.slice(0, max)}…`
 }

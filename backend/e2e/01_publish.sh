@@ -39,7 +39,8 @@ ok "register token 长度 ${#TOKEN}"
 say "=== 阶段 2.2 login 验证 token 真有效 ==="
 ME=$(curl -sS "$BASE/api/auth/me" -H "Authorization: Bearer $TOKEN")
 echo "$ME"
-USER_ID=$(echo "$ME" | node -e "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>console.log(JSON.parse(d).id||''))")
+# v0.3.2-pre-beta m2 修复：/me 返 {"user": {...}}，id 在 user.id 下（不是顶层）
+USER_ID=$(echo "$ME" | node -e "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>console.log(JSON.parse(d).user?.id||''))")
 ok "user id = $USER_ID"
 
 say "=== 阶段 2.3 建 project ==="

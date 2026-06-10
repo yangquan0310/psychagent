@@ -104,7 +104,34 @@ export function multerSingle(
   return async (c, next) => {
     const req = getNodeIncoming(c) as MulterRequest
     const fakeRes = makeFakeRes()
-    await runMulter(mw as never, req, fakeRes)
+    try {
+      await runMulter(mw as never, req, fakeRes)
+    } catch (err) {
+      // v0.3.2-pre-beta M5 修复：multer 抛错统一转 400 而不是进 onError 兜底成 500
+      // - LIMIT_FILE_SIZE：文件超过 limits.fileSize
+      // - 其他 multer 错：multipart 格式错等
+      const mErr = err as { code?: string; message?: string; name?: string }
+      if (mErr?.name === 'MulterError' || mErr?.code?.startsWith('LIMIT_')) {
+        const code = mErr.code ?? 'MULTER_ERROR'
+        const message = mErr.message ?? 'multipart error'
+        // LIMIT_FILE_SIZE 特别标注 max bytes
+        if (code === 'LIMIT_FILE_SIZE') {
+          return c.json(
+            {
+              error: 'Bad Request',
+              message: `file too large (max ${options.maxBytes ?? 50 * 1024 * 1024} bytes)`,
+            },
+            400,
+          )
+        }
+        return c.json(
+          { error: 'Bad Request', message: `multipart error: ${code} - ${message}` },
+          400,
+        )
+      }
+      // 非 multer 错：透传给 next / onError 兜底（保持原行为）
+      throw err
+    }
     const multerCtx: MulterContext = {}
     if (req.file) multerCtx.file = req.file
     if (req.body) multerCtx.body = req.body

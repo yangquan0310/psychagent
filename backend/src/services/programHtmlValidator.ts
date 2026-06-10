@@ -91,18 +91,44 @@ export function validateProgramHtml(programHtml: string): ValidationResult {
     )
   }
 
-  // 6) 必须引用 jsPsych 主库（外部 src 或 inline 字符串）
-  const referencesJsPsychLib =
-    // 外部 src：unpkg / jsdelivr / cdnjs / 本地 ../libs/...
-    /<script\b[^>]*\bsrc\s*=\s*["'][^"']*jspsych/i.test(programHtml) ||
-    // 或 frontend 已 inline 进去（jsPsych UMD 字符串末尾追加 window.initJsPsych 那一行）
+  // 6) 必须引用 jsPsych 主库（外部 src 或 inline 字符串），且 **版本 ≥ 8**
+  // v0.3.2-pre-beta M1 修复：sandbox 配合的 frontend jsPsych 是 8.2.3，jsPsych 7
+  // 用 `jsPsych.init()` API 而非 8 的 `initJsPsych()`，会直接报错。
+  // inline UMD 路径不强制版本校验（inlined 字符串经前端 vite 插件生成，理论上一定是 8.x）
+  const externalSrcMatch = programHtml.match(
+    /<script\b[^>]*\bsrc\s*=\s*["']([^"']*jspsych[^"']*?)["']/i,
+  )
+  let jsPsychLibOk = false
+  if (externalSrcMatch && externalSrcMatch[1]) {
+    // 抓主版本号：jspsych@<major>.<minor>.<patch> 或 jspsych@<major> 简写
+    const verMatch = externalSrcMatch[1].match(/jspsych@(\d+)(?:\.\d+\.\d+)?/i)
+    if (verMatch) {
+      const major = Number(verMatch[1])
+      jsPsychLibOk = major >= 8
+      if (!jsPsychLibOk) {
+        return fail(
+          'jspsych_version_too_low',
+          `jspsych major version must be >= 8 (sandbox 配合 frontend jsPsych 8.2.3); got jspsych@${major} in <script src=...>`,
+        )
+      }
+    } else {
+      // 没写版本号 → 拒（避免 jsPsych 7 旧版默认被拉）
+      return fail(
+        'jspsych_version_unspecified',
+        'jspsych <script src=...> must pin a major version >= 8 (e.g. jspsych@8.2.3); unpinned version not allowed',
+      )
+    }
+  } else if (
+    // 内联 UMD 路径：jsPsychModule = {...} 或 window.initJsPsych 写法
     /jsPsychModule\s*=/.test(programHtml) ||
-    // 或 window.initJsPsych 这种 sandbox 兼容写法
     /window\.initJsPsych\b/.test(programHtml)
-  if (!referencesJsPsychLib) {
+  ) {
+    jsPsychLibOk = true
+  }
+  if (!jsPsychLibOk) {
     return fail(
       'no_jspsych_lib',
-      'program_html does not reference jsPsych library (no <script src=...jspsych> and no inlined jsPsych UMD)',
+      'program_html does not reference jsPsych library (no <script src=...jspsych@>=8> and no inlined jsPsych UMD)',
     )
   }
 

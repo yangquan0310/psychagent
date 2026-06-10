@@ -65,12 +65,9 @@ services:
       # prod 必须显式注入强随机 JWT_SECRET ——env.ts dev 默认值仅供开发，生产不能用
       - JWT_SECRET=${JWT_SECRET}
       # 上传目录走命名卷挂载点（与 backend 的 volumes 段一致）
-      - UPLOAD_DIR=/var/lib/psych/uploads
-      - UPLOAD_MAX_BYTES=52428800  # 50 MB；如需更大再调
+      - UPLOAD_MAX_BYTES=52428800  # 50 MB；data BYTEA 体积上限（v0.3.2-pre-beta B4 修复后 dev 走 BYTEA 落 DB，不再依赖 host 磁盘）  # 50 MB；如需更大再调
       # CORS：prod frontend 在 nginx:80 → 主机 8080；如部署到 HTTPS 域名再改
       - CORS_ORIGIN=http://localhost:8080
-    volumes:
-      - backend-uploads:/var/lib/psych/uploads
     depends_on:
       postgres:
         condition: service_healthy
@@ -172,4 +169,3 @@ volumes:
   postgres-data:
   ollama-data:
   hermes-data:
-  backend-uploads:

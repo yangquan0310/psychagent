@@ -376,6 +376,167 @@ alpha 分支新增 4 commit（按 concerns 拆）：
 
 ---
 
+## [未发布] → v0.3.2-pre-beta 安全 + 数据完整性审核
+
+**v0.3.2 alpha → beta 第一关（审核-修复循环）撞到的 18 项**——4 B + 6 M + 8 m。
+本轮修复 B1+B2+B3+B4+M1+M3+M5+M6+m2+m5+m6。审计报告见
+`docs/architecture-review-v0.3.2.md`（21 个测试用例 + 5 个 e2e bash + 8 个
+publish validator 攻击向量实测覆盖）。
+
+### 为什么改
+
+v0.3.2 alpha 阶段第一次有人做深度安全 / 数据完整性审计，发现的核心问题
+**不是"功能缺失"**，而是**已实现的功能存在跨用户攻击面**：
+
+- 任意登录用户可对 published project 下**任意** run 做 PATCH/DELETE/POST events
+ ——能删被试作答数据、伪造事件流、篡改 run.status
+- materials 上传走 host 磁盘 (`UPLOAD_DIR` 命名卷)——与 ARCHITECTURE.md
+ "v0.3.2 data-in-db 架构定型" 承诺脱节
+- publish validator 不拒绝 jsPsych 7 旧版（与 sandbox jsPsych 8.2.3 API 不一致）
+- register 重复邮箱返 409 + 明文邮箱（邮箱枚举攻击）
+- multer 51MB 上传返 500（应该是 400）
+- run_data value 体积 64KB 限制只在前端有，后端没二次校验
+
+研究伦理（AGENTS.md 红线 2）：B1+B2+B3 直接违反"不修改被试已提交数据" +
+"不实现绕过'撤回作答'"。
+
+### 修了什么
+
+#### Blocker（B1+B2+B3+B4）
+- **B1+B2+B3 runs 写权限收紧**（`backend/src/routes/runs.ts`）：
+ - 新增 `assertRunParticipant(run, userId, requireActive)` 工具函数
+ - PATCH `/:rid` status / DELETE `/:rid` / POST `/:rid/events` / PUT `/:rid/data/:key`
+ 4 个写 handler 都加 `run.participant_user_id === ctx.id` 校验
+ - POST events 额外加 `run.status === 'active'` 校验（run_finished 后不能再写）
+ - 防泄漏：跨用户尝试写别人 run 一律 404（与"非 owner 读 published"语义一致）
+ - **读**路由（GET /:rid / GET /:rid/events / GET /:rid/data）保持现行为：
+ published project run 对任意登录用户可读（被试端实验需要）
+- **B4 materials 改走 BYTEA**（`backend/src/routes/materials.ts` + `compose.prod.yaml`）：
+ - 删 `multer.diskStorage` + `safeUnlink` + `UPLOAD_DIR` 写盘逻辑
+ - 改 `multer.memoryStorage`——文件 bytes 留在 multer 内存 buffer
+ - INSERT materials 时走 `data $1 + size_bytes $2 + content_type $3` BYTEA 列
+ - GET `/:mid/file` 从 data BYTEA 读，直接 `new Response(arrayBuffer, ...)`
+ - 老数据（v0.3.1- 用 file_path）兜底 410 Gone 提示重传
+ - `compose.prod.yaml` 删 `backend-uploads` 命名卷 + backend service volume mount + UPLOAD_DIR env
+
+#### Major（M1+M3+M5+M6）
+- **M1 validator 拒绝 jsPsych<8**（`backend/src/services/programHtmlValidator.ts`）：
+ - 第 6 条规则细化：`<script src=...jspsych@<major>...>` 必须 major >= 8
+ - 没写版本号也拒（避免 jspsych@ 默认拉 jsPsych 7 旧版）
+ - 内联 UMD 路径不强制版本校验（vite 插件生成 8.x 字符串）
+- **M3 register 防邮箱枚举**（`backend/src/routes/auth.ts`）：
+ - 重复邮箱返 401 + 模糊 message `"invalid email or password"`（与 login 失败完全一致）
+ - 加 50-200ms 随机延迟（防御性时序枚举）
+- **M5 multer 体积错误转 400**（`backend/src/middleware/multer-bridge.ts`）：
+ - try/catch 拦 `MulterError` / `LIMIT_*` code，转 400 + 具体 message
+ - LIMIT_FILE_SIZE 特别标注 max bytes
+- **M6 run_data value 体积上限**（`backend/src/routes/runs.ts`）：
+ - 新增 `DATA_VALUE_MAX = 64 * 1024`
+ - PUT data handler 加 `JSON.stringify(body.value).byteLength > DATA_VALUE_MAX` 校验
+ - 与 frontend `IframeSandbox.vue:209` 同步
+
+#### Minor（m2+m5+m6）
+- **m2 e2e 01 user id 提取**（`backend/e2e/01_publish.sh`）：
+ - `/me` 返 `{"user": {...}}`，id 在 `user.id` 不是顶层 `.id`——已修
+- **m5 CORS preflight maxAge**（`backend/src/server.ts`）：
+ - `cors({...maxAge: 86400})` 24h 缓存，减少 OPTIONS 往返
+- **m6 /api/v1/info 文档标注**（`backend/src/server.ts`）：
+ - 顶部 JSDoc 显式标注公开/受保护端点清单
+
+### 实测证据（修复后）
+
+```
+=== B1+B2+B3 attack test (attacker 跨用户) ===
+[OK] attacker register 成功, token 长度 240
+[OK] B1 修复：跨用户 DELETE 被 404 拒收（防泄漏）
+[OK] B2 修复：跨用户 PATCH 被 404 拒收
+[OK] B3 修复：跨用户 POST events 被 404 拒收
+[OK] run 仍是 completed（attacker 啥都没改）
+[OK] 没有 tampered 事件（attacker 写不进来）
+
+=== M1 validator jspsych 版本 ===
+[OK] jspsych@7.3.4: HTTP 400 (jspsych_version_too_low)
+[OK] jspsych@6.0.0: HTTP 400
+[OK] unpinned jspsych: HTTP 400 (jspsych_version_unspecified)
+[OK] jspsych@8.0.0 valid: HTTP 201
+[OK] inline UMD (no src): HTTP 201
+
+=== M3 register 防枚举 ===
+[OK] M3 修复：重复邮箱返 401（不是 409），防邮箱枚举
+register dup: invalid email or password
+login nonexist: invalid email or password  ← 完全一致
+
+=== M5 multer 51MB ===
+[OK] M5 修复：51MB 上传返 400（不是 500）
+  message: file too large (max 52428800 bytes)
+
+=== M6 run_data value 体积 ===
+[OK] M6 修复：value > 64KB 被 400 拒收
+  message: value too large: 70002 bytes > 65536 (max 65536 bytes)
+[OK] 100-byte value 正常落库 (200)
+
+=== B4 materials BYTEA ===
+[OK] 上传 PNG → 201, BYTEA bytes == file size (22)
+[OK] /app/uploads 干净（B4 修复不再落盘）
+[OK] DELETE 204
+
+=== e2e 端到端 01-04 ===
+[OK] 01_publish.sh：register/login/project/app/publish 全绿
+[OK] 02_bad_path.sh：残壳 HTML 返 400
+[OK] 03_app_versions_program.sh：完整 v0.3.2 字段返 200
+[OK] 04_run_full.sh：publish → run → events → data → completed 全链路 OK
+```
+
+### 三关
+
+```
+$ pnpm typecheck
+backend typecheck: Done
+frontend typecheck: Done
+
+$ pnpm lint
+frontend lint: Done
+
+$ pnpm test
+backend test: 10 passed
+```
+
+### 升级指引
+
+alpha 分支新增 1 个 PR（PR 内容可能拆 5-7 个 commit）：
+
+- `fix/architecture-review-v0.3.2-runs-security` —— B1+B2+B3+B4+M1+M3+M5+M6+m2+m5+m6
+ 全部修复，单一 fix 分支（与 alpha 共享 HEAD `a11833f` 起的同一基线）
+
+**无需任何额外操作**——本修复不涉及 schema 变更，dev / prod DB 都不需要跑 migration。
+
+### 已知问题 /限制（留给 v0.3.3 候选）
+
+- **M2 XSS exfiltration 防御**（verifier 报告 8）—— validator 不硬拦 `fetch("evil.com")`，
+ 依赖 sandbox CSP `connect-src 'none'` 作最后防线。建议加 smoke test 验证 CSP
+ 不被未来改动意外打开（已记 v0.3.3 候选）
+- **m1 / m3 / m4 / m6 / m7 / m8** 全部 minor（lobby 折叠 / bash 脚本重复项目清理 /
+ compose.prod.yaml backend 卷已删 / info 文档 / vitest / eslint）—— 多数已在本轮 + 上轮处理
+- **frontend Vue 端 UI 流程实测**——本轮只用 backend curl 实测；iframe sandbox CSP
+ 攻击实测、ParticipantView 端到端 UI 流程属第三关开发者验收
+
+### 规划（v0.3.2 → beta 候选）
+
+- [x] B1+B2+B3 runs 写权限收紧
+- [x] B4 materials BYTEA 改造 + compose.prod.yaml 删 backend-uploads 卷
+- [x] M1 validator 拒 jspsych<8
+- [x] M3 register 防邮箱枚举
+- [x] M5 multer 体积错误转 400
+- [x] M6 run_data value 体积上限
+- [x] m2 e2e user id 提取
+- [x] m5 CORS preflight maxAge
+- [x] m6 /api/v1/info 文档标注
+- [ ] v0.3.2 → beta 第二关：内部测试（按新 fix 分支重跑 e2e + attack test）
+- [ ] v0.3.2 → beta 第三关：开发者验收 + 留痕 `docs/feedback/v0.3.2-pre-beta.md` 追加
+- [ ] alpha → beta 晋升 + main tag `v0.3.2`
+
+---
+
 ## [未发布] → v0.3.1 候选
 
 **实验大厅 + 工作台卡片化**（feature 分支 `feature/frontend-lobby-and-cards`）。

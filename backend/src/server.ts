@@ -26,6 +26,23 @@
  * GET    /api/projects/:id/runs/:rid/data             列 run_data
  * GET    /api/projects/:id/runs/:rid/data/:key       单个 run_data
  *
+ * 端点鉴权清单（v0.3.2-pre-beta m6 明确标注）：
+ * **公开**（不需要 Bearer JWT）：
+ * - GET  /health
+ * - GET  /api/v1/info
+ * - POST /api/auth/register
+ * - POST /api/auth/login
+ *
+ * **受保护**（必须 Bearer JWT 通过 requireUser 中间件）：
+ * - GET  /api/auth/me
+ * - GET/POST/PATCH/DELETE /api/projects[/:id]
+ * - GET  /api/lobby/projects[/:id]
+ * - GET/POST/PATCH/DELETE /api/projects/:id/runs[/:rid[/...]]
+ * - GET/POST/PATCH/DELETE /api/projects/:id/materials[/:mid[/file]]
+ * - GET/POST/PATCH/DELETE /api/projects/:id/chat/...
+ * - GET/POST/PATCH/DELETE /api/apps/:id[/publish]  (appsRoute)
+ * - GET/POST/PATCH/DELETE /api/app-versions[/:id[/...]]  (appVersionsRoute)
+ *
  * 安全约束（AGENTS.md）：
  * - 所有 LLM 调用必须经 Hermes Gateway（不绕过）
  * - DB凭据走 .env，日志里不打印
@@ -79,6 +96,8 @@ app.use('*', cors({
   credentials: false,
   allowMethods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
   allowHeaders: ['Content-Type', 'Authorization'],
+  // v0.3.2-pre-beta m5 修复：preflight 缓存 24h，减少跨域请求的 OPTIONS 往返
+  maxAge: 86400,
 }))
 
 // 请求日志（不打印 body，避免泄露被试作答）

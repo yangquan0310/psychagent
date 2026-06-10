@@ -48,6 +48,8 @@ type ValidRunStatus = (typeof VALID_RUN_STATUS)[number]
 
 const EVENT_KIND_MAX = 64
 const DATA_KEY_MAX = 128
+// v0.3.2-pre-beta M6 修复：run_data.value 体积上限（与 frontend IframeSandbox.vue:209 同步）
+const DATA_VALUE_MAX = 64 * 1024
 
 // ---------- path param helpers ----------
 function userIdOrThrow(c: import('hono').Context): string {
@@ -145,6 +147,30 @@ async function assertRunInProject(
     return { ok: false, status: 404, message: 'run not found' }
   }
   return { ok: true, run: r.rows[0] }
+}
+
+// ---------- 工具：run 写权限校验（v0.3.2-pre-beta B1+B2+B3 修复） ----------
+// 任意登录用户对 published project 的 run "可读"是被试端实验需要；
+// 但 "写"（PATCH status / POST events / PUT data / DELETE）必须限定为
+// run 主人（participant_user_id === ctx.id）。
+// 研究伦理（AGENTS.md 红线 2）：不修改被试已提交数据 / 不实现绕过"撤回作答"。
+async function assertRunParticipant(
+  run: RunRow,
+  userId: string,
+  requireActive: boolean,
+): Promise<{ ok: true } | { ok: false; status: number; message: string }> {
+  if (run.participant_user_id !== userId) {
+    // 防泄漏：跨用户尝试写别人的 run 一律 404（与"非 owner 读 published"语义一致）
+    return { ok: false, status: 404, message: 'run not found' }
+  }
+  if (requireActive && run.status !== 'active') {
+    return {
+      ok: false,
+      status: 409,
+      message: `run is not active (current status: ${run.status}); cannot append events`,
+    }
+  }
+  return { ok: true }
 }
 
 // ---------- DTO helpers ----------
@@ -300,6 +326,13 @@ runsRoute.patch('/:rid', async (c) => {
     return c.json({ error: 'Not Found', message: r.message }, r.status as 404)
   }
 
+  // v0.3.2-pre-beta B1+B2 修复：仅 run 主人可改 status（被试可"撤回作答" / 标记 abandoned/completed）
+  // 防泄漏：跨用户尝试改别人 run 一律 404
+  const partCheck = await assertRunParticipant(r.run, userId, false)
+  if (!partCheck.ok) {
+    return c.json({ error: 'Not Found', message: partCheck.message }, partCheck.status as 404)
+  }
+
   let body: PatchRunBody
   try {
     body = (await c.req.json()) as PatchRunBody
@@ -352,6 +385,12 @@ runsRoute.delete('/:rid', async (c) => {
     return c.json({ error: 'Not Found', message: r.message }, r.status as 404)
   }
 
+  // v0.3.2-pre-beta B1 修复：仅 run 主人可 DELETE（被试撤回作答）
+  const partCheck = await assertRunParticipant(r.run, userId, false)
+  if (!partCheck.ok) {
+    return c.json({ error: 'Not Found', message: partCheck.message }, partCheck.status as 404)
+  }
+
   await pool.query(`DELETE FROM runs WHERE id = $1`, [rid])
   return c.body(null, 204)
 })
@@ -375,6 +414,13 @@ runsRoute.post('/:rid/events', async (c) => {
   const r = await assertRunInProject(rid, projectId)
   if (!r.ok) {
     return c.json({ error: 'Not Found', message: r.message }, r.status as 404)
+  }
+
+  // v0.3.2-pre-beta B3 修复：仅 run 主人可写 events + 仅 active 状态可写
+  // 防泄漏：跨用户尝试写别人 run 一律 404；run 已结束不能再加事件
+  const partCheck = await assertRunParticipant(r.run, userId, true)
+  if (!partCheck.ok) {
+    return c.json({ error: 'Not Found', message: partCheck.message }, partCheck.status as 404)
   }
 
   let body: CreateEventBody
@@ -461,6 +507,12 @@ runsRoute.put('/:rid/data/:key', async (c) => {
     return c.json({ error: 'Not Found', message: r.message }, r.status as 404)
   }
 
+  // v0.3.2-pre-beta B1/B2 修复：仅 run 主人可 PUT data
+  const partCheck = await assertRunParticipant(r.run, userId, false)
+  if (!partCheck.ok) {
+    return c.json({ error: 'Not Found', message: partCheck.message }, partCheck.status as 404)
+  }
+
   if (key.length > DATA_KEY_MAX) {
     return c.json(
       { error: 'Bad Request', message: `key must be <= ${DATA_KEY_MAX} chars` },
@@ -477,6 +529,19 @@ runsRoute.put('/:rid/data/:key', async (c) => {
   if (!('value' in body)) {
     return c.json({ error: 'Bad Request', message: 'value is required' }, 400)
   }
+
+  // v0.3.2-pre-beta M6 修复：value 体积上限（防被试端绕过前端校验塞大数据）
+  const valueBytes = Buffer.byteLength(JSON.stringify(body.value), 'utf-8')
+  if (valueBytes > DATA_VALUE_MAX) {
+    return c.json(
+      {
+        error: 'Bad Request',
+        message: `value too large: ${valueBytes} bytes > ${DATA_VALUE_MAX} (max ${DATA_VALUE_MAX} bytes)`,
+      },
+      400,
+    )
+  }
+
   const meta =
     body.meta !== undefined && body.meta !== null && typeof body.meta === 'object'
       ? body.meta
