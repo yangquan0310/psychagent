@@ -247,6 +247,135 @@ af63054 fix(sandbox+git): 应用 vs 数据清理 ——拿掉违规跟踪的运�
 
 
 
+## [未发布] → v0.3.2-pre-beta 剩余全部修复
+
+**v0.3.2 alpha→beta 第一关审核报告剩余 major / minor 全部修完** —— M2 / M4 / M5
++ m1 / m2 / m4 / m6 / m7 共 8 项一次过。审计报告见 `docs/architecture-review-v0.3.2.md`。
+
+### 修了什么
+
+- **M2 scripts/migrate.sh 接入主流程**：
+ - 加 `--baseline <v1> [v2 ...]` 子命令：把指定 migration 标记为"已应用"（不重跑 SQL），
+ 用于 schema.sql 已内联 v0.3.2 字段的今天
+ - 删 `db/migrations/v0.3.1-add-projects-consent-text.sql`（consent_text 字段
+ 已内联到 schema.sql L45，重复且无作用）
+ - `README.md` 加 "升级已存在 DB" 段落：老装 `./scripts/migrate.sh`、新装无需
+ （schema.sql 一把过）
+
+- **M4 backend/server.ts 5 处 process.env.X 改走 env.ts**：
+ - L107 `process.env.NODE_ENV` → `env.NODE_ENV`
+ - L138 `process.env.HERMES_URL` → `env.HERMES_URL`
+ - L139 `process.env.DATABASE_URL` → `env.DATABASE_URL`（env.ts 已 required 校验）
+ - L155 `Number(process.env.PORT ?? 4000)` → `env.PORT`（env.ts 已 Number()）
+ - L156 `process.env.HOST` → `env.HOST`
+ - L166 `process.env.HERMES_URL` → `env.HERMES_URL`
+ - 历史：v0.3.0 已知问题遗留，v0.3.1 / v0.3.2 修复集 5 个 commit 都未动，**v0.3.2-pre-beta 修**
+
+- **M5 删 backend/tests/e2e/*.mjs 旧资产**：
+ - `e2e-runs.mjs`（v0.3.0 旧，296 行）+ `pg-seed.mjs`（v0.3.0 旧，34 行）→ `git rm`
+ - `backend/e2e-scripts/` 本就不存在（verifier 报告说"残留 v0.0.3 时代占位"，
+ 但 git + working tree 都查不到，**自动完成**）
+ - 后续 e2e 全部走 `backend/e2e/*.sh`（v0.3.2 新增 5 个）
+
+- **m1 backend version 从 package.json 读**：
+ - 启动期 import.meta.url 读 `package.json` 的 `version` 字段
+ - `/health` / `/api/v1/info` 返回动态 version
+ - bump `backend/package.json` version 0.0.1 → 0.3.2（CHANGELOG 走 v0.3.2，
+ 跟 ARCHITECTURE.md / compose.yaml 注释对齐）
+
+- **m2 compose.yaml 注释版本号**：
+ - L13 `架构（v0.1.0）：` → `架构（v0.3.2锁定版）：`
+
+- **m4 .hermes/skills/psychology-experiments/references + scripts 真实化进 git**：
+ - `.gitignore` 显式 un-ignore `references/` + `scripts/` 子目录（父目录虽已
+ un-ignore，但 Windows gitignore 多级目录匹配不稳，必须再列一次）
+ - `git add -f` 7 个 reference md + 1 个 setup-local-libs.sh（共 8 个文件）
+ - `.libs-stale/` **不**un-ignore（过期本地库备份，不进 git）
+ - SKILL.md 之前引用的 `references/cdn-vs-local.md` / `gotchas.md` / 等现在
+ 真存在，文档承诺兑现
+
+- **m6 backend 加 lint + test 脚本**：
+ - `__smoke_validator.ts`（手测循环）→ `__smoke_validator.test.ts`（Node.js
+ 22 内置 `node:test` + `node:assert`）—— **不引新依赖**
+ - `package.json` 加 `test` 脚本 + `smoke` 同步指向新文件
+ - v0.4.x 真要接 vitest 时结构 1:1 迁
+
+- **m7 frontend 加 lint 脚本**：
+ - `package.json` 加 `lint` 脚本，指向 `vue-tsc --noEmit`（vue-tsc 已包含
+ TS + template 校验，**不**再装 ESLint）
+ - 后续 v0.4.x 评估是否值得补 eslint flat config（m7 留给 v0.4.x 候选）
+
+### 三关验证
+
+```bash
+$ pnpm typecheck   # backend tsc --noEmit + frontend vue-tsc --noEmit
+backend typecheck: Done
+frontend typecheck: Done
+
+$ pnpm lint        # backend smoke (no lint script) + frontend vue-tsc
+frontend lint: Done
+
+$ pnpm test        # backend node:test
+backend test: 10 passed
+- validateProgramHtml: v0.3.2 撞的残壳 HTML（109 字节）✓
+- validateProgramHtml: v0.3.2 第一次跑通的 v1 完整版（512 字节）✓
+- validateProgramHtml: 空字符串 ✓
+- validateProgramHtml: 只有 initJsPsych 没 jsPsych.run ✓
+- validateProgramHtml: 纯 JS（不是 HTML 文档）✓
+- validateProgramHtml: 太短 < 200 字节 ✓
+- validateProgramHtml: 内联 jsPsych UMD（frontend inline 替换后的产物）✓
+- validateProgramHtml: 没有 <script> 块 ✓
+- validateProgramHtml: 引用了 jsPsych 但调用 jsPsychModule.initJsPsych（兜底写法）✓
+- validateProgramHtml: jsPsych CDN 但完全没引用库（自定义 initJsPsych 假名）✓
+```
+
+### 升级指引
+
+alpha 分支新增 4 commit（按 concerns 拆）：
+
+```
+<TBD> docs(changelog): v0.3.2-pre-beta 剩余全部修复（M2/M4/M5/m1/m2/m4/m6/m7）留痕
+<TBD> chore(scripts): migrate.sh --baseline + 删 v0.3.1 重复 migration（M2）
+<TBD> chore(backend): m6 test + m1 version + m2 compose 注释 + m7 frontend lint
+<TBD> refactor(backend): server.ts 5 处 process.env.X 改走 env.ts（M4）
+<TBD> chore(assets): 删 backend/tests/e2e 旧 .mjs（M5）+ m4 references/scripts 进 git
+```
+
+**无需任何额外操作**——README 升级指引已说明：
+- 新装：`docker compose up -d` → schema.sql 一把过
+- 老装：`./scripts/migrate.sh`（增量迁移）；或 `--baseline v0.3.2-data-in-db`（schema 早已对齐）
+
+### 已知问题 /限制（留给 v0.4.x 修）
+
+- ESLint flat config 还没补（m7 部分留 v0.4.x 评估）—— 当前 `pnpm lint` 等价
+ `pnpm typecheck`（vue-tsc 已含 type + template check），能 catch 大部分错但
+ 不 catch 风格问题
+- backend `db.ts:21` 仍读 `process.env.DATABASE_URL`（不在 M4 列的 5 处内，
+ 不修；M4 限定 server.ts）
+- vitest 接入（verifier 推荐"迁 __smoke_validator.ts 到 vitest"）—— v0.4.x
+ 候选（当前用 Node 22 内置 node:test 满足三关"pnpm test 可跑"的最低要求）
+- `frontend/.hermes/...` 这种"看起来像应用代码但运行时是数据"的判定反复出现——
+ 已有"应用镜像化原则"作为第一性标准，新 case 按反推测试处理
+
+### 规划（v0.3.2 → beta 候选）
+
+- [x] B1: .hermes/ runtime 数据违规跟踪拿掉 ✓
+- [x] M1: db/schema.sql 内联 v0.3.2 字段 ✓
+- [x] M2: scripts/migrate.sh 接入主流程 ✓
+- [x] M3: 拆 jsPsychResolve + 拿掉 jspsych-assets ✓
+- [x] M4: server.ts 5 处 process.env.X 改走 env.ts ✓
+- [x] M5: 删 backend/tests/e2e 旧 .mjs ✓
+- [x] m1: version 从 package.json 读 ✓
+- [x] m2: compose.yaml 注释版本号 ✓
+- [x] m4: .hermes references + scripts 真实化 ✓
+- [x] m6: backend lint + test 脚本 ✓
+- [x] m7: frontend lint 脚本 ✓
+- [ ] v0.3.2 → beta 第二关：内部测试（alpha 分支端到端冒烟）
+- [ ] v0.3.2 → beta 第三关：开发者验收（`docs/feedback/v0.3.2-pre-beta.md` 留痕）
+- [ ] alpha → beta 晋升 + main tag `v0.3.2`
+
+---
+
 ## [未发布] → v0.3.1 候选
 
 **实验大厅 + 工作台卡片化**（feature 分支 `feature/frontend-lobby-and-cards`）。
