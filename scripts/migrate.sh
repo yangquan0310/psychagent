@@ -8,6 +8,8 @@
 #   ./scripts/migrate.sh --dry-run          # 只看会跑什么，不执行
 #   ./scripts/migrate.sh --to v0.3.2        # 跑到指定版本停
 #   ./scripts/migrate.sh --status           # 看当前状态
+#   ./scripts/migrate.sh --baseline <v1> [v2 ...]  # 把指定 migration 标记为「已应用」
+#                                            （不重跑 SQL；用于已存在 DB + schema 早已对齐的情况）
 #
 # 设计：
 #   - migration 文件名格式：v<semver>-<short-kebab>.sql
@@ -46,12 +48,20 @@ PG_CONTAINER="${PG_CONTAINER:-psych-postgres}"
 DRY_RUN=0
 TO_VERSION=""
 SHOW_STATUS=0
+BASELINE=()
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY_RUN=1; shift ;;
     --to) TO_VERSION="$2"; shift 2 ;;
     --status) SHOW_STATUS=1; shift ;;
+    --baseline)
+      shift
+      while [ $# -gt 0 ] && [[ "$1" != --* ]]; do
+        BASELINE+=("$1")
+        shift
+      done
+      ;;
     -h|--help)
       sed -n '2,32p' "$0"
       exit 0
@@ -101,6 +111,30 @@ if [ "${SHOW_STATUS}" -eq 1 ]; then
   list_applied || echo "(none)"
   echo "=== pending ==="
   list_pending || echo "(none)"
+  exit 0
+fi
+
+# —— 子命令：baseline ——
+# v0.3.2-pre-beta M2 引入：把指定 migration 标记为"已应用"（不重跑 SQL）。
+# 用途：db/schema.sql 已经内联 v0.3.1 / v0.3.2 字段的今天，新装环境跑完
+# schema.sql 就是完整 v0.3.2，schema_migrations 表是空的；老装环境升级后
+# 字段也已经存在；这两种情况都不用跑迁移，但 migrate.sh 会报"pending"
+# —— 用 baseline 一次性把已对齐的 migration 标记掉。
+if [ "${#BASELINE[@]}" -gt 0 ]; then
+  ensure_schema_migrations_table
+  for ver in "${BASELINE[@]}"; do
+    if [ ! -f "${MIGRATIONS_DIR}/${ver}.sql" ]; then
+      echo "[migrate] --baseline ${ver}: no such file in ${MIGRATIONS_DIR}" >&2
+      exit 1
+    fi
+    if psql_q "SELECT 1 FROM schema_migrations WHERE version = '${ver}';" | grep -q 1; then
+      echo "[migrate] --baseline ${ver}: already marked, skipping"
+      continue
+    fi
+    psql_q "INSERT INTO schema_migrations (version) VALUES ('${ver}');" > /dev/null
+    echo "[migrate] --baseline ${ver}: marked as applied (no SQL executed)"
+  done
+  echo "[migrate] --baseline done"
   exit 0
 fi
 

@@ -197,6 +197,24 @@ docker compose logs -f dev 2>&1 | Select-String "frontend"
 - concurrently 同时启动 frontend / backend 两个 dev 进程
 - Hermes Agent 启动 Gateway 服务在 8642 端口
 - 启动 Postgres，按 `.env` 创建库与用户
+- 跑 `db/schema.sql` 完成 schema 初始化（v0.3.2 一把过，包含 v0.3.1 consent_text + v0.3.2 BYTEA/program_html 字段）
+
+#### 升级已存在 DB（v0.3.2-pre-beta 引入）
+
+如果你的 DB 是 v0.3.0 / v0.3.1 阶段 initdb 起来的（缺 v0.3.2 字段），拉取本仓库后：
+
+```bash
+# 1. schema.sql 末尾的 v0.3.2 ALTER 段会在下次 initdb 时跑（仅对**新** initdb 生效）
+# 2. 已在跑的 DB：跑增量 migration
+./scripts/migrate.sh --status        # 看哪些未跑
+./scripts/migrate.sh --dry-run      # 看会跑什么
+./scripts/migrate.sh                # 真跑
+
+# 3. schema_migrations 表 baseline（schema.sql 已内联 v0.3.2 字段的场景）
+./scripts/migrate.sh --baseline v0.3.2-data-in-db
+```
+
+migrate.sh 是「已存在 DB 的增量入口」，**新装环境**不需要（schema.sql 已包含全部 v0.3.2 字段）。
 
 ### 3. 拉取 LLM 模型
 
