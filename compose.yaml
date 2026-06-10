@@ -77,11 +77,17 @@ services:
       - DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
       - OLLAMA_BASE_URL=http://ollama:11434
       - HERMES_URL=http://hermes:8642
-      - HERMES_PORT=8642
-      # ⚠️ fix/chat-core-flow: gateway 调 hermes 必须带 Authorization header，
-      # 这里把 .env 的 HERMES_API_KEY 注入到 gateway 容器。
-      - HERMES_API_KEY=${HERMES_API_KEY}
-      - HOST=0.0.0.0
+ - HERMES_PORT=8642
+ # ⚠️ fix/chat-core-flow: gateway 调 hermes 必须带 Authorization header，
+ # 这里把 .env 的 HERMES_API_KEY 注入到 gateway 容器。
+ - HERMES_API_KEY=${HERMES_API_KEY}
+ # v0.3.x+：内部端点鉴权（hermes → gateway 走 service-to-service 鉴权用）
+ # - INTERNAL_AUTH_ENABLED=true/false：false 时 requireHermes 拒绝所有内部端点请求（503）
+ # - HERMES_INTERNAL_TOKEN：hermes 上传 artifact / 调内部 admin 端点用的 Bearer token
+ # 跟 HERMES_API_KEY 分离：两个方向不同 token，权限分离，轮换独立
+ - INTERNAL_AUTH_ENABLED=${INTERNAL_AUTH_ENABLED}
+ - HERMES_INTERNAL_TOKEN=${HERMES_INTERNAL_TOKEN}
+ - HOST=0.0.0.0
       # 业务：JWT 签名密钥（dev 期硬编码占位即可；prod 必须 .env 注入强随机串）
       - JWT_SECRET=dev-only-insecure-user-jwt-secret-change-me
       # v0.3.2 架构定型：所有业务数据（被试作答、materials 二进制、app_versions.program_html）走 postgres，
