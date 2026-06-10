@@ -78,6 +78,64 @@ v0.3.3 改名已经把 console/ops 目录建好（`.gitkeep` 占位），但没�
 
 ---
 
+## [未发布] → v0.3.4 artifact-upload 协议 + channel 架构集成
+
+**v0.3.4 计划**：把 v0.3.0+ 的 chat_sessions 概念升级为 Hermes 的 channel + webhook，让 gateway / studio / console / ops 退化成 Hermes 的薄包装。两大功能：
+
+1. **接受 Hermes 的文件**（artifact-upload 协议）—— 取代截断法，完整 HTML 永远落盘
+2. **把与 Hermes 的会话改成 channel**（v0.3.4 channel 架构）—— gateway 退化为薄包装，会话状态归 Hermes
+
+### 阶段 0（已完成 2026-06-11）—— pre-alpha 集成就绪
+
+- ✅ 5 个 commit 落地 artifact-upload 协议：`requireHermes` 中间件 + `POST /api/artifact-upload` + chat.ts 落盘法改造
+- ✅ v0.3.4 channel 架构设计稿（16 节 ~600 行）：`docs/refactor/v0.3.4-chat-channel.md`
+- ✅ 合并 `feature/v0.3.4-chat-async`（5 commit 含 migration / internal-auth / chat 异步化）
+- ✅ 3 个冲突手工解决（env.ts / server.ts / chat.ts）
+- ✅ typecheck + test 10/10 全绿
+- ✅ pre-alpha HEAD: `4d0bfa8`
+- ✅ 拉 `feature/v0.3.4-channel-impl` 子分支（隔离 channel 实施多次尝试）
+
+### 阶段 1（待做）—— channel 主体实施
+
+11 个 commit 顺序，~20h（2.5 天连续工作）：
+
+1. DB migration：`chat_channels` + `message_attachments` + `chat_messages.channel_id` 列重命名
+2. env + compose + .env：`HERMES_WEBHOOK_URL` + `HERMES_WEBHOOK_SHARED_SECRET` + port 8644
+3. `EventBus` + `hermesWebhook` client
+4. `/api/internal/hermes/callback` 路由（HMAC 验签 + 写消息 + 推 SSE）
+5. `/api/projects/:pid/channels` CRUD 路由
+6. `/api/channels/:cid/messages` + SSE 路由
+7. `artifactUpload` 接受 `channel_id` 参数
+8. chat.ts 老 OpenAI 同步路径 410 Gone 兼容层
+9. studio API client 重写
+10. studio 组件（6 个新组件）
+11. docs 更新（CHANGELOG / 协议 / 架构审核 / 反馈留痕）
+
+### 阶段 2（待做）—— 推 alpha
+
+- pre-alpha 三关：审核-修复 / 内部测试 / 开发者验收
+- 推 alpha → beta → main（打 tag `v0.3.4`）
+
+### 阶段 3（待做）—— v0.3.5 后续
+
+- chat-async 异步化真正实施（chat.ts 同步实现 → fire-and-forget 队列 + status='pending' + 后台 UPDATE）
+- `POST /api/internal/hermes/upload` 真实 handler
+
+### 分支状态
+
+| 分支 | worktree | 状态 |
+|---|---|---|
+| `alpha` | 主 | db8788a clean |
+| `feature/v0.3.4-pre-alpha` | `.worktrees/pre-alpha-wt` | **集成基线** 4d0bfa8 |
+| `feature/v0.3.4-channel-impl` | `.worktrees/channel-impl-wt` | **P1 工作面** |
+
+### 详细协议
+
+- `docs/artifact-upload-protocol.md`（v0.3.x+ 已落地）
+- `docs/refactor/v0.3.4-chat-channel.md`（设计稿，11 步实施细节）
+
+---
+
 ## [未发布] → v0.3.3 应用重命名
 
 **v0.3.3 是一次纯重构（hotfix 级）**：4 个应用目录从技术视角（frontend / backend / admin-web / admin-backend）改成业务视角（studio / gateway / console / ops）。
