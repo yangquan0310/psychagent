@@ -117,6 +117,13 @@ ALTER TABLE app_versions ADD CONSTRAINT app_versions_source_chat_fk
 
 -- =============================================================
 -- 表 7: chat_messages —— 对话消息
+-- v0.3.4+：加 status 字段支持 hermes 落盘后异步上传
+--   status = 'pending'  assistant message 已建但 hermes 还没上传产物
+--   status = 'ready'    hermes 已上传，attachments 含 program_js + manifest + valid + hermes_meta
+--   status = 'error'    上传失败 / 校验失败 / 超时
+--   老数据 (v0.3.3 截获法) 走 DEFAULT 'ready' 兜底
+--   partial index idx_chat_messages_pending 加速「找 pending」查询
+-- 详见 db/migrations/v0.3.4-chat-async-status.sql
 -- =============================================================
 CREATE TABLE IF NOT EXISTS chat_messages (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -124,9 +131,17 @@ CREATE TABLE IF NOT EXISTS chat_messages (
   role TEXT CHECK (role IN ('user','assistant','system')) NOT NULL,
   content TEXT NOT NULL,
   attachments JSONB DEFAULT '[]'::jsonb,
-  created_at TIMESTAMPTZ DEFAULT NOW()
+  status TEXT NOT NULL DEFAULT 'ready'
+    CHECK (status IN ('pending', 'ready', 'error')),
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  -- v0.3.4 约束：status='pending' 时 attachments 必为 '[]'（hermes 还没填）
+  CONSTRAINT chat_messages_status_pending_attachments_check
+    CHECK (status != 'pending' OR jsonb_array_length(attachments) = 0)
 );
 CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chat_messages(session_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_chat_messages_pending
+  ON chat_messages (session_id, created_at)
+  WHERE status = 'pending';
 
 -- =============================================================
 -- 表 8: runs —— 一次实验运行（被试作答一次 = 一条 run）
