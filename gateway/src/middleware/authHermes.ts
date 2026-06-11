@@ -83,26 +83,29 @@ function unauthorized(c: Context, message: string) {
  *成功时：把 { source: 'hermes' }写到 c.set('hermes', ...)
  */
 export const requireHermes: MiddlewareHandler = async (c, next) => {
- // INTERNAL_AUTH_ENABLED 开关（v0.3.4+）：生产环境必须 true
- if (!env.INTERNAL_AUTH_ENABLED) {
- console.error('[authHermes] INTERNAL_AUTH_ENABLED=false; refusing internal endpoint request')
- return c.json(
- { error: 'Service Unavailable', message: 'internal auth disabled' },
-503,
- )
- }
+  console.warn('[authHermes] middleware called for path:', c.req.path)
+  // INTERNAL_AUTH_ENABLED 开关（v0.3.4+）：生产环境必须 true
+  if (!env.INTERNAL_AUTH_ENABLED) {
+    console.error('[authHermes] INTERNAL_AUTH_ENABLED=false; refusing internal endpoint request')
+    return c.json(
+      { error: 'Service Unavailable', message: 'internal auth disabled' },
+      503,
+    )
+  }
 
- const token = extractBearerToken(c.req.header('Authorization'))
- if (!token) {
- return unauthorized(c, 'missing or malformed Authorization header')
- }
+  const token = extractBearerToken(c.req.header('Authorization'))
+  if (!token) {
+    console.warn('[authHermes] no token found')
+    return unauthorized(c, 'missing or malformed Authorization header')
+  }
 
- // tokensMatch 用 timingSafeEqual避免时序泄露
- if (!tokensMatch(token, env.HERMES_INTERNAL_TOKEN)) {
- // 不打印 token，避免日志泄露；只记"有请求但鉴权失败"
- console.warn('[authHermes] bearer token mismatch (request rejected)')
- return unauthorized(c, 'invalid internal token')
- }
+  // tokensMatch 用 timingSafeEqual避免时序泄露
+  console.warn('[authHermes] received token length:', token.length, 'expected token length:', env.HERMES_INTERNAL_TOKEN.length)
+  if (!tokensMatch(token, env.HERMES_INTERNAL_TOKEN)) {
+    // 不打印 token，避免日志泄露；只记"有请求但鉴权失败"
+    console.warn('[authHermes] bearer token mismatch (request rejected)')
+    return unauthorized(c, 'invalid internal token')
+  }
 
  const hermesCtx: HermesContext = { source: 'hermes' }
  c.set('hermes', hermesCtx as unknown as Record<string, unknown>)

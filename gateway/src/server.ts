@@ -104,10 +104,11 @@ app.use('*', cors({
 
 // 请求日志（不打印 body，避免泄露被试作答）
 app.use('*', async (c, next) => {
- const start = Date.now()
- await next()
- const ms = Date.now() - start
- console.log(`[${c.req.method}] ${c.req.path} → ${c.res.status} (${ms}ms)`)
+  const start = Date.now()
+  console.log(`[gateway] incoming request: ${c.req.method} ${c.req.path}`)
+  await next()
+  const ms = Date.now() - start
+  console.log(`[${c.req.method}] ${c.req.path} → ${c.res.status} (${ms}ms)`)
 })
 
 // ----------路由挂载 ----------
@@ -128,15 +129,16 @@ app.route('/api/projects/:id/chat', chatRoute)
 app.route('/api/projects/:pid/channels', channelsRoute)
 app.route('/api/projects/:id/runs', runsRoute)
 
+// v0.3.x+: artifact-upload（Hermes主动上传 HTML程序的入口）
+//鉴权：requireHermes（Bearer HERMES_INTERNAL_TOKEN），不接 user JWT
+//详细协议：docs/artifact-upload-protocol.md
+//必须在 appsRoute 之前挂载，否则会被 appsRoute 的 requireUser 拦截
+app.route('/api', artifactRoute)
+
 // v0.3.2+：apps + app_versions（数据全部进 postgres）
 // appsRoute 同时挂 '/api/projects/:pid/apps' 和 '/api/apps/:id/...' 两套路径（路由内分别处理）
 app.route('/api', appsRoute)
 app.route('/api/app-versions', appVersionsRoute)
-
-// v0.3.x+: artifact-upload（Hermes主动上传 HTML程序的入口）
-//鉴权：requireHermes（Bearer HERMES_INTERNAL_TOKEN），不接 user JWT
-//详细协议：docs/artifact-upload-protocol.md
-app.route('/api', artifactRoute)
 // v0.3.4：内部端点（hermes → gateway 上传产物用）
 // requireInternal → X-Internal-Token → env.HERMES_INTERNAL_TOKEN 一致
 import { internalRoute } from './routes/internal/index.js'
