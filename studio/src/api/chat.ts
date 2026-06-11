@@ -1,126 +1,304 @@
-﻿/**
- * Chat API —— 研究者 ↔ Hermes 协同生成 program.js
- * 契约（gateway v0.3.0+）：
- *   GET    /api/projects/:id/chat/sessions
- *         → 200 { sessions: ChatSession[] }
- *   POST   /api/projects/:id/chat/sessions
+/**
+ * Chat API —— v0.3.4+ Channel 架构
+ *
+ * 契约（gateway v0.3.4+）：
+ * Channel CRUD：
+ *   GET    /api/projects/:pid/channels
+ *         → 200 { channels: ChatChannel[] }
+ *   POST   /api/projects/:pid/channels
  *         body: { app_id? }
- *         → 201 { session: ChatSession }
- *   DELETE /api/projects/:id/chat/sessions/:sid
- *         → 204（级联清 messages；引用此 session 的 app_versions.source_chat_id 置 NULL）
- *   GET    /api/projects/:id/chat/sessions/:sid/messages
+ *         → 201 { channel: ChatChannel }
+ *   GET    /api/projects/:pid/channels/:cid
+ *         → 200 { channel: ChatChannel }
+ *   PATCH  /api/projects/:pid/channels/:cid
+ *         body: { title?, status? }
+ *         → 200 { channel: ChatChannel }
+ *   DELETE /api/projects/:pid/channels/:cid
+ *         → 204
+ *
+ * Message：
+ *   GET    /api/channels/:cid/messages
  *         → 200 { messages: ChatMessage[] }
- *   POST   /api/projects/:id/chat/sessions/:sid/messages
- *         body: { content }
- *         → 200 {
- *             user_message, assistant_message,
- *             program_js?, manifest?, valid, error?, hermes_meta
- *           }
+ *   POST   /api/channels/:cid/messages
+ *         body: { content, attachments?: File[] }
+ *         → 202 { message_id, channel_id, status: 'accepted' }
+ *   DELETE /api/channels/:cid/messages/:mid
+ *         → 204
+ *
+ * SSE（Server-Sent Events）：
+ *   GET    /api/channels/:cid/messages?stream=true
+ *         → SSE stream of { event: 'message', data: ChatMessage }
+ *
+ * 兼容层（v0.3.x 旧 API）：
+ *   POST /api/projects/:id/chat/sessions → 410 Gone
+ *   POST /api/projects/:id/chat/sessions/:sid/messages → 410 Gone
  */
 
-import { apiFetch } from '@/lib/apiClient'
+import { apiFetch, getToken } from '@/lib/apiClient'
 
-export interface ChatSession {
+// ============================================================
+// 类型定义
+// ============================================================
+
+/** v0.3.4+ Channel 行 */
+export interface ChatChannel {
   id: string
   project_id: string
   app_id: string | null
+  owner_id: string
+  hermes_webhook_name: string
+  status: 'active' | 'idle' | 'error' | 'archived'
+  last_active_at: string | null
+  title: string | null
+  meta: Record<string, unknown>
   created_at: string
+  updated_at: string
 }
 
-/** 解析后的 assistant attachments —— 后端 jsonb 列 */
-export interface ChatAttachment {
-  program_js: string | null
-  manifest: ChatManifest | null
-  valid: boolean
-  validation_error: string | null
-  hermes_meta: {
-    latency_ms: number
-    model: string | null
-    prompt_tokens: number
-  }
-  explanation: string | null
-}
-
-export interface ChatManifest {
-  materials_used: string[]
-  entry_point: string
-  estimated_duration_sec: number
-}
-
+/** v0.3.4+ Message 行 */
 export interface ChatMessage {
   id: string
-  session_id: string
+  channel_id: string
   role: 'user' | 'assistant' | 'system'
   content: string
-  /** 后端 jsonb 字段，原始结构 */
   attachments: unknown
+  status: 'pending' | 'ready' | 'error'
   created_at: string
 }
 
-export interface HermesMeta {
-  latency_ms: number
-  model: string | null
-  prompt_tokens: number
+/** 消息附件 */
+export interface MessageAttachment {
+  id: string
+  message_id: string
+  material_id: string | null
+  name: string
+  kind: 'image' | 'audio' | 'video' | 'json' | 'text' | 'pdf' | 'other'
+  content_type: string | null
+  size_bytes: number | null
+  meta: Record<string, unknown>
+  created_at: string
 }
 
+/** 发送消息响应（异步 202） */
 export interface SendMessageResponse {
-  user_message: ChatMessage
-  assistant_message: ChatMessage
-  program_js: string | null
-  manifest: ChatManifest | null
-  valid: boolean
-  error: string | null
-  hermes_meta: HermesMeta
+  message_id: string
+  channel_id: string
+  status: 'accepted'
 }
 
-function url(projectId: string, suffix: string): string {
-  return `/api/projects/${encodeURIComponent(projectId)}/chat/${suffix}`
+// ============================================================
+// Channel CRUD
+// ============================================================
+
+function channelUrl(projectId: string, suffix: string): string {
+  return `/api/projects/${encodeURIComponent(projectId)}/channels/${suffix}`
 }
 
-export function listChatSessions(projectId: string): Promise<{ sessions: ChatSession[] }> {
-  return apiFetch(url(projectId, 'sessions'), { method: 'GET' })
+function channelListUrl(projectId: string): string {
+  return `/api/projects/${encodeURIComponent(projectId)}/channels`
 }
 
-export function createChatSession(
+/**
+ * 列出 project 下的 channels
+ */
+export function listChannels(projectId: string): Promise<{ channels: ChatChannel[] }> {
+  return apiFetch(channelListUrl(projectId), { method: 'GET' })
+}
+
+/**
+ * 创建新 channel
+ */
+export function createChannel(
   projectId: string,
   appId?: string | null,
-): Promise<{ session: ChatSession }> {
-  return apiFetch(url(projectId, 'sessions'), {
+): Promise<{ channel: ChatChannel }> {
+  return apiFetch(channelListUrl(projectId), {
     method: 'POST',
     body: appId ? { app_id: appId } : {},
   })
 }
 
 /**
- * 删除 chat session（级联清 messages）
- * 后端 204 No Content；fetch 走 apiFetch，204 时返回 undefined
+ * 获取单个 channel
  */
+export function getChannel(
+  projectId: string,
+  channelId: string,
+): Promise<{ channel: ChatChannel }> {
+  return apiFetch(channelUrl(projectId, channelId), { method: 'GET' })
+}
+
+/**
+ * 更新 channel（title / status）
+ */
+export function updateChannel(
+  projectId: string,
+  channelId: string,
+  patch: { title?: string; status?: 'active' | 'idle' | 'error' | 'archived' },
+): Promise<{ channel: ChatChannel }> {
+  return apiFetch(channelUrl(projectId, channelId), {
+    method: 'PATCH',
+    body: patch,
+  })
+}
+
+/**
+ * 删除 channel（级联清 messages + unsubscribe hermes webhook）
+ */
+export function deleteChannel(projectId: string, channelId: string): Promise<void> {
+  return apiFetch<void>(channelUrl(projectId, channelId), { method: 'DELETE' })
+}
+
+// ============================================================
+// Message CRUD
+// ============================================================
+
+function messageListUrl(channelId: string): string {
+  return `/api/channels/${encodeURIComponent(channelId)}/messages`
+}
+
+function messageUrl(channelId: string, messageId: string): string {
+  return `/api/channels/${encodeURIComponent(channelId)}/messages/${encodeURIComponent(messageId)}`
+}
+
+/**
+ * 列出 channel 的消息
+ */
+export function listMessages(channelId: string): Promise<{ messages: ChatMessage[] }> {
+  return apiFetch(messageListUrl(channelId), { method: 'GET' })
+}
+
+/**
+ * 发送消息（异步 202）
+ *
+ * 支持 multipart 附件：
+ * - content: text（必填）
+ * - attachments: File[]（可选）
+ */
+export function sendMessage(
+  channelId: string,
+  content: string,
+  attachments?: File[],
+): Promise<SendMessageResponse> {
+  if (attachments && attachments.length > 0) {
+    // multipart/form-data
+    const formData = new FormData()
+    formData.append('content', content)
+    for (const file of attachments) {
+      formData.append('attachments[]', file)
+    }
+    return apiFetch(messageListUrl(channelId), {
+      method: 'POST',
+      body: formData,
+    })
+  }
+
+  // JSON
+  return apiFetch(messageListUrl(channelId), {
+    method: 'POST',
+    body: { content },
+  })
+}
+
+/**
+ * 删除消息
+ */
+export function deleteMessage(channelId: string, messageId: string): Promise<void> {
+  return apiFetch<void>(messageUrl(channelId, messageId), { method: 'DELETE' })
+}
+
+// ============================================================
+// SSE（Server-Sent Events）
+// ============================================================
+
+/**
+ * 创建 SSE 连接，订阅 channel 的新消息
+ *
+ * 用法：
+ * ```ts
+ * const unsubscribe = subscribeToMessages(channelId, (message) => {
+ *   console.log('New message:', message)
+ *   // 渲染消息...
+ * })
+ *
+ * // 断开连接
+ * unsubscribe()
+ * ```
+ *
+ * @param channelId channel ID
+ * @param onMessage 收到新消息时的回调
+ * @param onError 错误回调（可选）
+ * @returns 取消订阅函数
+ */
+export function subscribeToMessages(
+  channelId: string,
+  onMessage: (message: ChatMessage) => void,
+  onError?: (error: Event) => void,
+): () => void {
+  const token = getToken()
+  const baseUrl = import.meta.env.VITE_API_BASE_URL || ''
+  const url = `${baseUrl}/api/channels/${encodeURIComponent(channelId)}/messages?stream=true${token ? `&token=${token}` : ''}`
+
+  const eventSource = new EventSource(url)
+
+  eventSource.addEventListener('message', (event) => {
+    try {
+      const message = JSON.parse(event.data) as ChatMessage
+      onMessage(message)
+    } catch (err) {
+      console.error('[SSE] Failed to parse message:', err)
+    }
+  })
+
+  eventSource.addEventListener('error', (error) => {
+    console.error('[SSE] Connection error:', error)
+    onError?.(error)
+  })
+
+  // 返回取消订阅函数
+  return () => {
+    eventSource.close()
+  }
+}
+
+// ============================================================
+// 兼容层（v0.3.x 旧 API）
+// ============================================================
+
+/** @deprecated v0.3.4+ 使用 listChannels */
+export function listChatSessions(_projectId: string): Promise<{ sessions: never[] }> {
+  return Promise.resolve({ sessions: [] })
+}
+
+/** @deprecated v0.3.4+ 使用 createChannel */
+export function createChatSession(
+  projectId: string,
+  appId?: string | null,
+): Promise<{ session: ChatChannel }> {
+  return createChannel(projectId, appId) as Promise<{ session: ChatChannel }>
+}
+
+/** @deprecated v0.3.4+ 使用 deleteChannel */
 export function apiDeleteSession(
   projectId: string,
   sessionId: string,
 ): Promise<void> {
-  return apiFetch<void>(
-    url(projectId, `sessions/${encodeURIComponent(sessionId)}`),
-    { method: 'DELETE' },
-  )
+  return deleteChannel(projectId, sessionId)
 }
 
+/** @deprecated v0.3.4+ 使用 listMessages */
 export function listChatMessages(
-  projectId: string,
+  _projectId: string,
   sessionId: string,
 ): Promise<{ messages: ChatMessage[] }> {
-  return apiFetch(url(projectId, `sessions/${encodeURIComponent(sessionId)}/messages`), {
-    method: 'GET',
-  })
+  return listMessages(sessionId)
 }
 
+/** @deprecated v0.3.4+ 使用 sendMessage（异步 202） */
 export function sendChatMessage(
-  projectId: string,
+  _projectId: string,
   sessionId: string,
   content: string,
 ): Promise<SendMessageResponse> {
-  return apiFetch(url(projectId, `sessions/${encodeURIComponent(sessionId)}/messages`), {
-    method: 'POST',
-    body: { content },
-  })
+  return sendMessage(sessionId, content)
 }

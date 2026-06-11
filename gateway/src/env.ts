@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 环境变量校验 —— 启动时 fast-fail，避免运行期才发现少配
  *
  * 规则（来自 AGENTS.md）：
@@ -53,9 +53,15 @@ export const env = {
  INTERNAL_AUTH_ENABLED: optional('INTERNAL_AUTH_ENABLED', 'true') === 'true',
  HERMES_INTERNAL_TOKEN: required('HERMES_INTERNAL_TOKEN', 'dev-internal-token-CHANGEME'),
 
- // v0.3.4：chat 异步化 —— pending assistant message 多久没变就当超时
- // PR3 当前先 GET /messages/:mid 轮询时检查 created_at，超时返回 status='error' 视图层感知
- // PR4 才会真正改 DB status='error'；本 env 提前定好契约
- // 默认 5 分钟 = 300_000 ms
- CHAT_PENDING_TIMEOUT_MS: Number(optional('CHAT_PENDING_TIMEOUT_MS', '300000')),
+  // v0.3.4：chat 异步化 —— pending assistant message 多久没变就当超时
+  // PR3 当前先 GET /messages/:mid 轮询时检查 created_at，超时返回 status='error' 视图层感知
+  // PR4 才会真正改 DB status='error'；本 env 提前定好契约
+  // 默认 5 分钟 = 300_000 ms
+  CHAT_PENDING_TIMEOUT_MS: Number(optional('CHAT_PENDING_TIMEOUT_MS', '300000')),
+
+  // v0.3.4+：Hermes webhook platform 配置
+  // HERMES_WEBHOOK_URL：Hermes webhook 平台地址（容器内 http://hermes:8644）
+  // HERMES_WEBHOOK_SHARED_SECRET：全局 HMAC 密钥（dev 默认值仅供开发）
+  HERMES_WEBHOOK_URL: optional('HERMES_WEBHOOK_URL', 'http://hermes:8644'),
+  HERMES_WEBHOOK_SHARED_SECRET: required('HERMES_WEBHOOK_SHARED_SECRET', 'dev-webhook-shared-secret-CHANGEME'),
 }

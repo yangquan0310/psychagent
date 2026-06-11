@@ -1,4 +1,4 @@
-﻿/**
+/**
  * PostgreSQL 连接池（单例）
  *
  *选型：node-postgres (pg) + pg Pool
@@ -126,10 +126,27 @@ export interface ChatSessionRow {
   created_at: Date
 }
 
+/** chat_channels 表行 —— v0.3.4+ Hermes channel 映射 */
+export interface ChatChannelRow {
+  id: string
+  project_id: string
+  app_id: string | null
+  owner_id: string
+  hermes_webhook_name: string
+  hermes_session_id: string | null
+  status: 'active' | 'idle' | 'error' | 'archived'
+  last_active_at: Date | null
+  title: string | null
+  meta: Record<string, unknown>
+  created_at: Date
+  updated_at: Date
+}
+
 /** chat_messages 表行 */
 export interface ChatMessageRow {
   id: string
-  session_id: string
+  /** v0.3.4+：指向 chat_channels.id（v0.3.x 时为 session_id） */
+  channel_id: string
   role: 'user' | 'assistant' | 'system'
   content: string
   attachments: unknown
@@ -138,6 +155,19 @@ export interface ChatMessageRow {
   // - 'ready': 产物已就绪或同步模式落库（user/system 永远 ready）
   // - 'error': 上传失败 / 校验失败 / 超时（attachments 含 error 字段）
   status: 'pending' | 'ready' | 'error'
+  created_at: Date
+}
+
+/** message_attachments 表行 —— v0.3.4+ 消息附件 */
+export interface MessageAttachmentRow {
+  id: string
+  message_id: string
+  material_id: string | null
+  name: string
+  kind: 'image' | 'audio' | 'video' | 'json' | 'text' | 'pdf' | 'other'
+  content_type: string | null
+  size_bytes: number | null
+  meta: Record<string, unknown>
   created_at: Date
 }
 
