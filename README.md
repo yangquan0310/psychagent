@@ -6,7 +6,7 @@
 >
 > **两个 web app**（v0.3.3 起按业务角色命名）：
 > - **studio**（Vue 3）—— 给**被试 / 研究者**用，主要调 Hermes Agent 完成任务
-> - **console**（Vue 3，v0.1.1 规划）—— 给**运维管理员**用，直接读 DB + 调管理 API
+> - **console**（Vue 3，v0.3.4 启用最小框架）—— 给**运维管理员**用，直接读 DB + 调管理 API
 
 ---
 
@@ -42,11 +42,11 @@
 │                            psych-dev 容器                                         │
 │                       node:22-alpine + pnpm workspace                            │
 │                                                                                  │
-│   ┌────────────┐  localhost  ┌────────────┐        (v0.1.1 规划)                  │
+│   ┌────────────┐  localhost  ┌────────────┐                                      │
 │   │   studio   │ ◄────────► │  gateway   │       ┌────────────┐  ┌────────────┐  │
 │   │  Vite      │  :5173/:4k │  Node API  │       │  console   │◄►│    ops     │ │
 │   │  :5173     │            │  :4000     │       │  Vue 3     │  │ Node API   │ │
-│   └────────────┘            └─────┬──────┘       │  :5174     │  │  :5000     │ │
+│   └────────────┘            └─────┬──────┘       │  :5180     │  │  :5000     │ │
 │                                  │               └────────────┘  └─────┬──────┘ │
 │                                  │ http://hermes:8642                  │        │
 │                                  │ AI Agent 调用                       │        │
@@ -74,7 +74,7 @@
                          │ (项目级白名单进 git)
 ```
 
-> dev 阶段把 `studio` + `gateway` 合并到一个 `psych-dev` 容器内并行跑（concurrently）。
+> dev 阶段把 `studio` + `gateway` + `console` + `ops` 合并到一个 `psych-dev` 容器内并行跑（concurrently）。
 > **`console` / `ops` 是 v0.3.4 启用最小框架子包**——脚手架 + 占位 UI / 元信息端点就绪，业务路由（用户管理 / 审计日志 / 数据备份 / 系统监控）后续补。
 > **hermes 是独立容器**（Nous Research 开源镜像），端口 8642 Gateway，数据持久化到 `.hermes/` 目录。
 > 项目级沉淀（skills / AGENTS.md / USER.md）走 git 白名单进 `.hermes/`，跟容器运行时数据分层存放。
@@ -124,13 +124,13 @@ experiment-app/
 │                            #   主要功能：直连 postgres 提供 CRUD（业务路由后续补）
 └── .hermes/                # Hermes Agent 运行时数据 + 项目级沉淀
                              # 容器内 /opt/data bind mount 到 ./
-                             # git 白名单：skills/psych-experiment/、AGENTS.md、USER.md
+                             # git 白名单：skills/psychology-experiments/、AGENTS.md、SOUL.md
                              # git ignore：config.yaml、state.db、sessions/、...
 ```
 
 > **数据分层原则**（详见 `AGENTS.md`）：
 > - `studio/` `gateway/` `console/` `ops/` 是业务代码 → 进 git
-> - `/.hermes/skills/psych-experiment/` 等白名单路径是项目级 agent 沉淀 → 进 git
+> - `/.hermes/skills/psychology-experiments/` 等白名单路径是项目级 agent 沉淀 → 进 git
 > - `/.hermes/` 其他位置（config / state.db / sessions / 锁文件）是 Nous Research 镜像运行时数据 → **不**进 git
 > - 被试数据走 postgres（**不**进 hermes 容器，**不**进 `/.hermes/`）
 
@@ -188,7 +188,7 @@ experiment-app/
 # 启动所有服务
 docker compose up -d
 
-# 看日志（dev 容器内三个 dev 进程用前缀区分：studio / gateway / hermes）
+# 看日志（dev 容器内四个 dev 进程用前缀区分：studio / gateway / console / ops）
 docker compose logs -f dev
 # 单独看某个 dev 进程（用 grep）
 docker compose logs -f dev 2>&1 | Select-String "studio"
@@ -201,14 +201,14 @@ docker compose logs -f dev 2>&1 | Select-String "studio"
 - concurrently 同时启动 studio / gateway / console / ops 四个 dev 进程
 - Hermes Agent 启动 Gateway 服务在 8642 端口
 - 启动 Postgres，按 `.env` 创建库与用户
-- 跑 `db/schema.sql` 完成 schema 初始化（v0.3.2 一把过，包含 v0.3.1 consent_text + v0.3.2 BYTEA/program_html 字段）
+- 跑 `db/schema.sql` 完成 schema 初始化
 
 #### 升级已存在 DB（v0.3.2-pre-beta 引入）
 
-如果你的 DB 是 v0.3.0 / v0.3.1 阶段 initdb 起来的（缺 v0.3.2 字段），拉取本仓库后：
+如果 DB 是 v0.3.0 / v0.3.1 阶段 initdb 起来的（缺 v0.3.2 字段），拉取本仓库后：
 
 ```bash
-# 1. schema.sql 末尾的 v0.3.2 ALTER 段会在下次 initdb 时跑（仅对**新** initdb 生效）
+# 1. schema.sql 末尾的 v0.3.2 ALTER 段会在下次 initdb 时跑（仅对新 initdb 生效）
 # 2. 已在跑的 DB：跑增量 migration
 ./scripts/migrate.sh --status        # 看哪些未跑
 ./scripts/migrate.sh --dry-run      # 看会跑什么
@@ -276,8 +276,8 @@ docker compose exec hermes hermes doctor  # 诊断
 
 **我们不构建自有镜像**，直接拉 `nousresearch/hermes-agent:latest`（MIT 开源，[GitHub](https://github.com/NousResearch/hermes-agent)，28.4k+ Star）。本项目在上做心理学实验/问卷的二次开发：
 
-- **项目级定制**（未来要做）：在 `.hermes/` 根加 `AGENTS.md` / `USER.md` / `MEMORY.md` 覆盖默认人格
-- **Skills 扩展**（未来要做）：在 `.hermes/skills/` 加心理学实验相关 skill（实验设计 / 问卷引导 / 数据分析 / 文献综述）
+- **项目级定制**：在 `.hermes/` 根加 `AGENTS.md` / `SOUL.md` 覆盖默认人格
+- **Skills 扩展**：在 `.hermes/skills/psychology-experiments/` 加心理学实验相关 skill（实验设计 / 问卷引导 / 数据分析 / 文献综述）
 - **数据完全留本机**：config.yaml / API Key / sessions / memories / skills / state.db 全部落 `.hermes/`
 
 **Hermes Agent 自带能力**（v0.1.0 我们直接用，不重新造）：
@@ -311,7 +311,7 @@ docker compose down
 # 改完代码直接在容器内重启 dev 进程，或 `docker compose restart dev`
 docker compose restart dev
 
-# 进入 dev 容器（同容器内可以同时看到三个子包）
+# 进入 dev 容器（同容器内可以同时看到四个子包）
 docker compose exec dev sh
 
 # 在 dev 容器内跑单包命令
@@ -357,21 +357,6 @@ curl http://localhost:8080/health
 ```
 
 详细部署流程（含升级 / 回滚 / 数据持久化 / 监控）见 [`docs/DEPLOYMENT.md`](./docs/DEPLOYMENT.md)。
-
----
-
-## 后续路线
-
-- [ ] 初始化 `studio/` —— Vue 3 + Vite + TypeScript + Pinia + Vue Router（**用户端**）
-- [ ] 初始化 `gateway/` —— Node.js + TypeScript + Fastify/Hono + Prisma/Drizzle（**用户业务 API**）
-- [ ] 初始化 `console/` —— Vue 3 + Vite + TS（**运维端**）—— 路由、表格、统计、监控
-- [ ] 初始化 `ops/` —— Node.js + TS（**运维管理 API**）—— 直连 postgres
-- [ ] 给 hermes 加第一个项目级 skill：`/.hermes/skills/psych-experiment/`（白名单进 git）
-- [ ] 给 hermes 加项目级人格：`.hermes/AGENTS.md` + `USER.md` 覆盖（白名单进 git）
-- [ ] 设计数据库 schema（被试 / 实验 / 问卷 / 作答 / AI 对话日志 / 管理审计）
-- [ ] 打通"用户端 studio → gateway → Hermes → Ollama"端到端最小闭环
-- [ ] 打通"管理员端 console → ops → postgres"管理链路
-- [ ] 补 `docs/BACKUP.md`：被试数据 + hermes-data 双卷备份/恢复/归档
 
 ---
 
