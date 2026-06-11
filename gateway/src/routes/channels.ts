@@ -592,8 +592,13 @@ channelsRoute.post('/:cid/messages', async (c) => {
 
   // 自动上传：查找工作目录中的 HTML 文件
   let uploadedArtifactId: string | null = null
+  let htmlContent: string | null = null
   if (app_id) {
-    uploadedArtifactId = await findAndUploadHtml(app_id)
+    const result = await findAndUploadHtml(app_id)
+    if (result) {
+      uploadedArtifactId = result.artifact_id
+      htmlContent = result.html
+    }
   }
 
   // 构建响应内容
@@ -602,8 +607,14 @@ channelsRoute.post('/:cid/messages', async (c) => {
     responseContent += `\n\n[实验程序已自动上传，artifact_id: ${uploadedArtifactId}]`
   }
 
-  // 写 assistant message
-  const attachments = uploadedArtifactId ? { artifact_id: uploadedArtifactId } : {}
+  // 写 assistant message（包含 HTML 内容用于预览）
+  const attachments: Record<string, unknown> = {}
+  if (uploadedArtifactId) {
+    attachments.artifact_id = uploadedArtifactId
+  }
+  if (htmlContent) {
+    attachments.program_js = htmlContent  // 存 HTML 内容用于 PreviewSandbox
+  }
   const assistantMsgRes = await pool.query<ChatMessageRow>(
     `INSERT INTO chat_messages (channel_id, role, content, attachments, status)
      VALUES ($1, 'assistant', $2, $3, 'ready')
@@ -737,7 +748,7 @@ async function callHermes(userMessage: string, appId?: string): Promise<string> 
         max_tokens: 4096,
         temperature: 0.7,
       }),
-      signal: AbortSignal.timeout(300_000), // 5 minutes
+      signal: AbortSignal.timeout(600_000), // 10 minutes
     })
 
     if (!res.ok) {
@@ -762,13 +773,18 @@ async function callHermes(userMessage: string, appId?: string): Promise<string> 
 // 工具函数：查找并上传工作目录中的 HTML 文件
 // ============================================================
 
-async function findAndUploadHtml(appId: string): Promise<string | null> {
+interface FindAndUploadResult {
+  artifact_id: string
+  html: string
+}
+
+async function findAndUploadHtml(appId: string): Promise<FindAndUploadResult | null> {
   try {
     const { readdir, readFile } = await import('node:fs/promises')
     const { join } = await import('node:path')
 
-    // 查找工作目录中的 HTML 文件
-    const workspaceDir = '/opt/data/workspace'
+    // 查找工作目录中的 HTML 文件（hermes workspace 挂载到 /opt/hermes-data）
+    const workspaceDir = '/opt/hermes-data/workspace'
     const dirs = await readdir(workspaceDir, { withFileTypes: true })
 
     for (const dir of dirs) {
@@ -786,7 +802,10 @@ async function findAndUploadHtml(appId: string): Promise<string | null> {
         // 检查是否是有效的 HTML
         if (htmlContent.includes('<!DOCTYPE html') || htmlContent.includes('<html')) {
           console.log(`[channels] found HTML file: ${htmlPath}`)
-          return await autoUploadHtml(htmlContent, appId)
+          const artifactId = await autoUploadHtml(htmlContent, appId)
+          if (artifactId) {
+            return { artifact_id: artifactId, html: htmlContent }
+          }
         }
       }
     }
