@@ -282,47 +282,39 @@ bash /opt/data/skills/psychology-experiments/scripts/setup-local-libs.sh
 
 > ⚠️ **v0.3.2 架构变更**：PsychAgent 平台**不再**走 `/opt/data/.hermes/workspace/<project>/` 文件系统路径——所有 hermes 生成的 HTML 文档由 gateway 接收后存 **postgres `app_versions.program_html` TEXT 列**。sandbox iframe 通过 `GET /api/app-versions/:id/program` 拉取，CSP 允许 https: 外部脚本，HTML 直接用 unpkg CDN 引用 jsPsych / plugins（不走 studio inline 路径——inline 路径已被撤，3 个 UMD 坑绕不过去）。HTML 中引用 `../libs/...` 仍 OK 但**离线分发场景才用得上**。详见 `docs/ARCHITECTURE.md`。
 
-## v0.3.4+ chat upload契约（与 publish 并存，chat协作走这条）
+## v0.3.4+ 上传到平台
 
-> **v0.3.4重大变更**：PsychAgent chat协作路径从「截获法」（LLM 输出 `===PROGRAM=== ... ===END===`文本块）改成「**落盘 + 上传法**」。Hermes端负责**生成 +写盘 + 上传**（multipart 到 gateway），gateway端只被动接收。这是为了解决截获法的4 个核心问题（LLM忘加 `===END===` →解析失败 / 长产物 token 超限被截断 / JSON 不合法时 gateway兜底难 /60-120s同步阻塞前端）。详细 multipart字段说明、curl示例、错误处理见 [`references/upload-to-gateway.md`](./references/upload-to-gateway.md)。
+**重要：生成 HTML 后，必须上传到 gateway，让用户能在平台预览和运行。**
 
-**chat upload流程（6步，严格按顺序）**：
+### 上传步骤（简单 3 步）
 
-1.收到 researcher消息（`API_SERVER_KEY` Bearer鉴权的 OpenAI-compatible `/v1/chat/completions`）
-2. 在工作区**自己**生成完整 HTML 程序（参考「5 分钟起步」HTML骨架 + `function main(r, material)`入口）
-3. **写到本地文件**：
- - `/opt/data/workspace/<project>/program.html` —完整可独立运行的 HTML文档
- - `/opt/data/workspace/<project>/manifest.json` — JSON 对象
-4. **curl multipart 上传**到 `http://gateway:4000/api/artifact-upload`（必须用服务名 `gateway`，禁止 `localhost`；`Authorization: Bearer ${HERMES_INTERNAL_TOKEN}`）
-5.返200 `{ artifact_id, version, app_id, ... }` →任务结束
-6.失败 → 重试1 次（间隔2s），仍失败 →记日志，**前端5分钟超时兜底**（不需要 hermes主动报错）
+1. **生成 HTML 文件**：在 `/opt/data/workspace/<project>/` 目录创建完整的 jsPsych 实验 HTML
 
-### 上传前先验证端点（必做，2 个调用 5 秒内定位问题）
-
-> **踩坑记录**：v0.3.4 chat upload 契约在某些 gateway 部署（实测 v0.3.2）上不工作 —— 端点可能 404、token 可能不匹配、header 名可能不是 `X-Internal-Token`。直接跳到第 4 步 curl 会浪费工具调用在「401 是 token 错还是 header 名错」的猜测上。
-
-**每次接到 chat upload 任务，先跑这 2 个诊断**：
-
+2. **上传到 gateway**：执行以下 curl 命令
 ```bash
-# 1) 端点存在吗？返 401/404/200 都行；返 connection refused / 502 才说明 gateway 不可达
-curl -sS -o /dev/null -w "%{http_code}\n" -X POST http://gateway:4000/api/artifact-upload
-
-# 2) token 有效吗？返 {"pong":true,...} = 通；401 = 端点/header 错位或 token 不匹配
-curl -sS http://gateway:4000/api/internal/ping -H "Authorization: Bearer ${HERMES_INTERNAL_TOKEN}"
+curl -X POST http://gateway:4000/api/artifact-upload \
+  -H "Authorization: Bearer ${HERMES_INTERNAL_TOKEN}" \
+  -F "file=@/opt/data/workspace/<project>/program.html" \
+  -F "app_id=<项目的app_id>" \
+  -F "manifest={\"materials_used\":[],\"entry_point\":\"main\",\"estimated_duration_sec\":120}"
 ```
 
-**故障分流**：
+3. **返回结果**：上传成功会返回 `{"artifact_id":"xxx","version":1,...}`
 
-- 端点 connection refused → 检查 `gateway` 服务名 DNS + 容器网络。不在 compose 内就**别挣扎**，直接出 HTML 文件给用户
-- 端点 401 `missing or malformed Authorization header` → header 名错了，gateway 实际要 `Authorization: Bearer`。切 header 重试
-- 端点 401 `invalid or expired token` → token 字面值和 gateway 期望不一致。检查 env 里的 `HERMES_INTERNAL_TOKEN` 和 gateway 的 `.env` 是不是同步
-- 端点 404 → 这个版本没实现 v0.3.4 chat upload 端点。看 `/health` 的 version 字段（v0.3.2 = 没有 v0.3.4 upload 端点）。**降级**到「本地写文件 + 告诉用户手动 publish」
+### 关键参数说明
 
-**不要做的事**：
+- **app_id**：项目的 UUID（用户在 studio 创建 app 时获得）
+- **manifest**：JSON 字符串，包含 entry_point 和 estimated_duration_sec
+- **HERMES_INTERNAL_TOKEN**：从环境变量读取，用于鉴权
 
-- ❌ 拿到 401 之后反复 echo token、od -c 字符、对比 system prompt 字面值 —— 容器里 token 通常**就是** env 里的值，echo 出来看到脱敏（`dev-in...026`）是 Hermes 显示层在做，不是 token 错
-- ❌ 收到 401 后切换 header 名字（X-Internal-Token ↔ Authorization: Bearer）超过 1 次 —— 2 次都 401 说明**端点本身不认这个 token**，不是 header 名字问题
-- ❌ **编造** artifact_id、伪造 200 响应、给用户"上传成功"的假报告 —— 契约不满足时**如实报告**比假装成功更重要（被试数据完整性 + 审计可追溯）
+### 上传失败时
+
+如果上传失败（401/404/500），告诉用户：
+- HTML 文件已保存到 `/opt/data/workspace/<project>/`
+- 用户可以在本地运行：`cd /opt/data/workspace/<project> && python3 -m http.server 8000`
+- 或者在 studio 中手动创建 app 并上传 HTML
+
+**不要编造 artifact_id 或伪造成功响应！**
 
 ### 端点不存在 / token 失效时的降级路径
 
