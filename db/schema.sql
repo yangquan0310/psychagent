@@ -100,7 +100,8 @@ ALTER TABLE apps ADD CONSTRAINT apps_current_version_fk
   FOREIGN KEY (current_version_id) REFERENCES app_versions(id) DEFERRABLE INITIALLY DEFERRED;
 
 -- =============================================================
--- 表 6: chat_sessions —— 对话会话（研究者和 Hermes 协同生成 app 时用）
+-- 表 6: chat_sessions —— 对话会话（v0.3.x 旧表，只读兼容）
+-- v0.3.4+：新数据走 chat_channels，本表保留用于 v0.3.x 历史查询
 -- =============================================================
 CREATE TABLE IF NOT EXISTS chat_sessions (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -110,38 +111,78 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
 );
 CREATE INDEX IF NOT EXISTS idx_chat_sessions_project ON chat_sessions(project_id);
 
--- app_versions.source_chat_id -> chat_sessions.id（DEFERRABLE）
+-- =============================================================
+-- 表 6b: chat_channels —— v0.3.4+ Hermes channel 映射
+-- 每个 channel 对应一个 Hermes webhook route
+-- =============================================================
+CREATE TABLE IF NOT EXISTS chat_channels (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  project_id UUID REFERENCES projects(id) ON DELETE CASCADE NOT NULL,
+  app_id UUID REFERENCES apps(id) ON DELETE SET NULL,
+  owner_id UUID REFERENCES users(id) NOT NULL,
+
+  hermes_webhook_name TEXT UNIQUE NOT NULL,
+  hermes_session_id TEXT,
+
+  status TEXT NOT NULL DEFAULT 'active'
+    CHECK (status IN ('active', 'idle', 'error', 'archived')),
+  last_active_at TIMESTAMPTZ DEFAULT NOW(),
+
+  title TEXT,
+  meta JSONB DEFAULT '{}'::jsonb,
+
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_chat_channels_project ON chat_channels(project_id);
+CREATE INDEX IF NOT EXISTS idx_chat_channels_owner ON chat_channels(owner_id);
+
+-- updated_at 自动维护 trigger
+DROP TRIGGER IF EXISTS chat_channels_touch ON chat_channels;
+CREATE TRIGGER chat_channels_touch BEFORE UPDATE ON chat_channels
+  FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+
+-- app_versions.source_chat_id -> chat_channels.id（v0.3.4+ 语义变更）
 ALTER TABLE app_versions DROP CONSTRAINT IF EXISTS app_versions_source_chat_fk;
 ALTER TABLE app_versions ADD CONSTRAINT app_versions_source_chat_fk
-  FOREIGN KEY (source_chat_id) REFERENCES chat_sessions(id) DEFERRABLE INITIALLY DEFERRED;
+  FOREIGN KEY (source_chat_id) REFERENCES chat_channels(id) DEFERRABLE INITIALLY DEFERRED;
 
 -- =============================================================
 -- 表 7: chat_messages —— 对话消息
--- v0.3.4+：加 status 字段支持 hermes 落盘后异步上传
---   status = 'pending'  assistant message 已建但 hermes 还没上传产物
---   status = 'ready'    hermes 已上传，attachments 含 program_js + manifest + valid + hermes_meta
---   status = 'error'    上传失败 / 校验失败 / 超时
---   老数据 (v0.3.3 截获法) 走 DEFAULT 'ready' 兜底
---   partial index idx_chat_messages_pending 加速「找 pending」查询
--- 详见 db/migrations/v0.3.4-chat-async-status.sql
+-- v0.3.4+：channel_id 替代 session_id，status 支持异步上传
 -- =============================================================
 CREATE TABLE IF NOT EXISTS chat_messages (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  session_id UUID REFERENCES chat_sessions(id) ON DELETE CASCADE NOT NULL,
+  channel_id UUID REFERENCES chat_channels(id) ON DELETE CASCADE NOT NULL,
   role TEXT CHECK (role IN ('user','assistant','system')) NOT NULL,
   content TEXT NOT NULL,
   attachments JSONB DEFAULT '[]'::jsonb,
   status TEXT NOT NULL DEFAULT 'ready'
     CHECK (status IN ('pending', 'ready', 'error')),
   created_at TIMESTAMPTZ DEFAULT NOW(),
-  -- v0.3.4 约束：status='pending' 时 attachments 必为 '[]'（hermes 还没填）
   CONSTRAINT chat_messages_status_pending_attachments_check
     CHECK (status != 'pending' OR jsonb_array_length(attachments) = 0)
 );
-CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chat_messages(session_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_chat_messages_channel ON chat_messages(channel_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_chat_messages_pending
-  ON chat_messages (session_id, created_at)
+  ON chat_messages (channel_id, created_at)
   WHERE status = 'pending';
+
+-- =============================================================
+-- 表 7b: message_attachments —— v0.3.4+ 消息附件
+-- =============================================================
+CREATE TABLE IF NOT EXISTS message_attachments (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  message_id UUID REFERENCES chat_messages(id) ON DELETE CASCADE NOT NULL,
+  material_id UUID REFERENCES materials(id) ON DELETE SET NULL,
+  name TEXT NOT NULL,
+  kind TEXT CHECK (kind IN ('image', 'audio', 'video', 'json', 'text', 'pdf', 'other')) NOT NULL,
+  content_type TEXT,
+  size_bytes INT,
+  meta JSONB DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_message_attachments_message ON message_attachments(message_id);
 
 -- =============================================================
 -- 表 8: runs —— 一次实验运行（被试作答一次 = 一条 run）

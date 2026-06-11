@@ -141,7 +141,7 @@
 | **应用 · ollama** | 模型权重（GB） | docker 命名卷 `ollama-models` | ❌ | **不备份**（公开可重 pull） |
 | **应用 · pnpm cache** | pnpm store | docker 命名卷 `pnpm-store` | ❌ | **不备份**（可重建） |
 | **应用 · postgres 进程** | postgres 二进制 | 容器镜像 | ✅（通过镜像） | 镜像版本管理 |
-| **数据 · 业务元数据** | users / projects / apps / app_versions / chat_sessions / chat_messages | postgres 命名卷 `postgres-data` | ❌ | 定期 `pg_dump` 加密异地 |
+| **数据 · 业务元数据** | users / projects / apps / app_versions / chat_channels / chat_sessions / chat_messages / message_attachments | postgres 命名卷 `postgres-data` | ❌ | 定期 `pg_dump` 加密异地 |
 | **数据 · 被试作答** | runs / run_events / run_data | postgres 命名卷 `postgres-data` | ❌ | 同上（**AGENTS.md 红线**） |
 | **数据 · 业务文件** | materials（图片/音频/视频/JSON）→ `materials.data BYTEA` | postgres 命名卷 `postgres-data` | ❌ | 同上 |
 | **数据 · AI 产物** | app_versions.program_html / manifest | postgres 命名卷 `postgres-data` | ❌ | 同上 |
@@ -312,6 +312,58 @@ dev 走 `compose.yaml`，prod 走 `compose.prod.yaml`。Hermes Agent **不构建
 | adminer      | 有                       | 无                            |
 | restart      | `unless-stopped`         | `always`                      |
 | `NODE_ENV`   | `development`            | `production`                  |
+
+---
+
+## v0.3.4 Channel 架构重构
+
+> **目标版本**：v0.3.4
+> **核心变更**：把 "chat session" 概念升级为 Hermes 的 "channel + webhook"
+> **新增端口**：`8644`（Hermes webhook platform）
+> **分支**：`feature/v0.3.4-channel-impl`
+
+### 数据模型
+
+- **新增 `chat_channels` 表**：存储 channel 元数据（project_id, app_id, owner_id, hermes_webhook_name, status）
+- **`chat_messages.session_id` 重命名为 `channel_id`**：跟新表对齐
+- **保留 `chat_sessions` 表**：只读兼容，不写新数据
+
+### API 变更
+
+**Channel CRUD（新）：**
+- `GET /api/projects/:pid/channels` — 列 channels
+- `POST /api/projects/:pid/channels` — 创建 channel（调 hermes webhook subscribe）
+- `GET /api/projects/:pid/channels/:cid` — 单个 channel
+- `PATCH /api/projects/:pid/channels/:cid` — 更新 channel（title / status）
+- `DELETE /api/projects/:pid/channels/:cid` — 删除 channel（unsubscribe hermes + CASCADE）
+
+**Message（新）：**
+- `GET /api/channels/:cid/messages` — 列消息
+- `POST /api/channels/:cid/messages` — 发送消息（异步 202）
+- `DELETE /api/channels/:cid/messages/:mid` — 删除消息
+- `GET /api/channels/:cid/messages?stream=true` — SSE 实时推送
+
+**Internal（新）：**
+- `POST /api/internal/hermes/callback` — Hermes webhook 回调（HMAC 验签）
+- `GET /api/internal/hermes/health` — Hermes 健康检查
+- `GET /api/internal/hermes/webhook-info/:name` — 调试：查 webhook 状态
+
+**兼容层（v0.3.x 旧 API）：**
+- `POST /api/projects/:id/chat/sessions` → 410 Gone
+- `POST /api/projects/:id/chat/sessions/:sid/messages` → 410 Gone
+
+### 环境变量
+
+| 变量 | 用途 | 默认值 |
+|---|---|---|
+| HERMES_WEBHOOK_URL | Hermes webhook 平台地址 | http://hermes:8644 |
+| HERMES_WEBHOOK_SHARED_SECRET | HMAC 共享密钥 | dev-webhook-shared-secret-CHANGEME |
+
+### 安全约束
+
+- HMAC 验签：所有 Hermes callback 必须带 `X-Hub-Signature-256`
+- Per-channel 密钥：每个 channel 独立 HMAC 密钥（隔离泄露范围）
+- 不绕过 Hermes：所有 LLM 调用必须经 Hermes Agent Gateway
 
 ---
 

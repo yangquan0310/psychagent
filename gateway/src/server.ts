@@ -77,6 +77,7 @@ import { authRoute } from './routes/auth.js'
 import { projectsRoute } from './routes/projects.js'
 import { materialsRoute } from './routes/materials.js'
 import { chatRoute } from './routes/chat.js'
+import { channelsRoute } from './routes/channels.js'
 import { runsRoute } from './routes/runs.js'
 import { lobbyRoute } from './routes/lobby.js'
 import { appsRoute } from './routes/apps.js'
@@ -124,6 +125,7 @@ app.route('/api/lobby', lobbyRoute)
 // 注意：Hono 嵌套挂载 — chatRoute/materialsRoute/runsRoute 都在 '/api/projects/:id/...' 下
 app.route('/api/projects/:id/materials', materialsRoute)
 app.route('/api/projects/:id/chat', chatRoute)
+app.route('/api/projects/:pid/channels', channelsRoute)
 app.route('/api/projects/:id/runs', runsRoute)
 
 // v0.3.2+：apps + app_versions（数据全部进 postgres）
@@ -176,6 +178,8 @@ app.get('/api/v1/info', (c) =>
  'GET /api/projects/:id/materials, POST /api/projects/:id/materials (multipart), GET /api/projects/:id/materials/:mid, GET /api/projects/:id/materials/:mid/file, DELETE /api/projects/:id/materials/:mid',
       chat:
  'GET /api/projects/:id/chat/sessions, POST /api/projects/:id/chat/sessions, GET /api/projects/:id/chat/sessions/:sid/messages, GET /api/projects/:id/chat/sessions/:sid/messages/:mid (v0.3.4 新增 · 单条轮询), POST /api/projects/:id/chat/sessions/:sid/messages (v0.3.4 异步化 · 立即返 pending)',
+      channels:
+ 'GET /api/projects/:pid/channels, POST /api/projects/:pid/channels, GET /api/projects/:pid/channels/:cid, PATCH /api/projects/:pid/channels/:cid, DELETE /api/projects/:pid/channels/:cid',
       runs:
  'POST /api/projects/:id/runs, GET /api/projects/:id/runs, GET /api/projects/:id/runs/:rid, PATCH /api/projects/:id/runs/:rid, DELETE /api/projects/:id/runs/:rid, POST/GET /api/projects/:id/runs/:rid/events, PUT/GET /api/projects/:id/runs/:rid/data[/:key]',
       apps:

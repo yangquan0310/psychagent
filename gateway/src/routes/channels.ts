@@ -1,0 +1,423 @@
+/**
+ * 路由：channel CRUD（v0.3.4+）
+ * 挂载点：/api/projects/:pid/channels
+ *
+ * 契约：
+ * - GET    /                                  → 200 { channels: ChatChannelRow[] }
+ * - POST   /                                  body: { app_id? } → 201 { channel }
+ * - GET    /:cid                               → 200 { channel }
+ * - PATCH  /:cid                               body: { title?, status? } → 200 { channel }
+ * - DELETE /:cid                               → 204
+ *
+ * 鉴权：必须 requireUser 通过；非 project owner 一律 404（防枚举）
+ *
+ * 安全约束（AGENTS.md）：
+ * - 所有 LLM 调用走 hermes（通过 webhook platform）
+ * - 不绕过 hermes 直连 ollama
+ * - channel 创建时调 hermes webhook subscribe（同步等，失败能 rollback）
+ * - channel 删除时调 hermes webhook unsubscribe + CASCADE 清 messages
+ */
+
+import { Hono } from 'hono'
+
+import { pool } from '../db.js'
+import type { ChatChannelRow, ProjectRow, AppRow } from '../db.js'
+import { requireUser, getUser } from '../middleware/auth.js'
+import { hermesWebhookClient } from '../services/hermesWebhook.js'
+
+export const channelsRoute = new Hono()
+
+// 全部受保护
+channelsRoute.use('*', requireUser)
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+function isUuid(s: string): boolean {
+  return UUID_RE.test(s)
+}
+
+/** 安全地从 Hono context 拿已认证 user id */
+function userIdOrThrow(c: import('hono').Context): string {
+  const u = getUser(c)
+  const id: string = u.id
+  if (typeof id !== 'string' || id.length === 0) {
+    throw new Error('[channels] user id missing or empty in context')
+  }
+  return id
+}
+
+/** 安全取 :pid path param */
+function projectIdOrThrow(c: import('hono').Context): string {
+  const id = c.req.param('pid')
+  if (typeof id !== 'string' || id.length === 0) {
+    throw new Error('[channels] :pid path param missing')
+  }
+  return id
+}
+
+/** 安全取 :cid path param */
+function channelIdOrThrow(c: import('hono').Context): string {
+  const id = c.req.param('cid')
+  if (typeof id !== 'string' || id.length === 0) {
+    throw new Error('[channels] :cid path param missing')
+  }
+  return id
+}
+
+// ============================================================
+// 工具：鉴权 + 拿到 project 行（不存则 404；非 owner 404 防枚举）
+// ============================================================
+async function assertProjectOwner(
+  projectId: string,
+  userId: string,
+): Promise<{ ok: true; project: ProjectRow } | { ok: false; response: Response }> {
+  if (!isUuid(projectId)) {
+    return {
+      ok: false,
+      response: new Response(
+        JSON.stringify({ error: 'Bad Request', message: 'project id must be a UUID' }),
+        { status: 400, headers: { 'content-type': 'application/json' } },
+      ),
+    }
+  }
+
+  const r = await pool.query<ProjectRow>(
+    `SELECT id, owner_id, name, description, status, created_at, updated_at
+     FROM projects WHERE id = $1`,
+    [projectId],
+  )
+  if (r.rowCount === 0 || r.rows[0]?.owner_id !== userId) {
+    return {
+      ok: false,
+      response: new Response(
+        JSON.stringify({ error: 'Not Found', message: 'project not found' }),
+        { status: 404, headers: { 'content-type': 'application/json' } },
+      ),
+    }
+  }
+  return { ok: true, project: r.rows[0] }
+}
+
+// ============================================================
+// 工具：把 row 转成前端 DTO（Date → ISO string）
+// ============================================================
+function channelToDto(row: ChatChannelRow) {
+  return {
+    id: row.id,
+    project_id: row.project_id,
+    app_id: row.app_id,
+    owner_id: row.owner_id,
+    hermes_webhook_name: row.hermes_webhook_name,
+    status: row.status,
+    last_active_at: row.last_active_at
+      ? row.last_active_at instanceof Date
+        ? row.last_active_at.toISOString()
+        : String(row.last_active_at)
+      : null,
+    title: row.title,
+    meta: row.meta,
+    created_at:
+      row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
+    updated_at:
+      row.updated_at instanceof Date ? row.updated_at.toISOString() : String(row.updated_at),
+  }
+}
+
+// ============================================================
+// GET / —— 列出当前 project 下的 channels
+// ============================================================
+channelsRoute.get('/', async (c) => {
+  const userId = userIdOrThrow(c)
+  const projectId = projectIdOrThrow(c)
+  const check = await assertProjectOwner(projectId, userId)
+  if (!check.ok) return check.response
+
+  const result = await pool.query<ChatChannelRow>(
+    `SELECT id, project_id, app_id, owner_id, hermes_webhook_name, hermes_session_id,
+            status, last_active_at, title, meta, created_at, updated_at
+     FROM chat_channels
+     WHERE project_id = $1
+     ORDER BY created_at DESC`,
+    [projectId],
+  )
+  return c.json({ channels: result.rows.map(channelToDto) }, 200)
+})
+
+// ============================================================
+// POST / —— 新建 channel
+//   body: { app_id?: string }
+// ============================================================
+interface CreateChannelBody {
+  app_id?: unknown
+}
+
+channelsRoute.post('/', async (c) => {
+  const userId = userIdOrThrow(c)
+  const projectId = projectIdOrThrow(c)
+  const check = await assertProjectOwner(projectId, userId)
+  if (!check.ok) return check.response
+
+  // body 可选
+  let body: CreateChannelBody = {}
+  const raw = await c.req.text()
+  if (raw.length > 0) {
+    try {
+      body = JSON.parse(raw) as CreateChannelBody
+    } catch {
+      return c.json({ error: 'Bad Request', message: 'body must be valid JSON' }, 400)
+    }
+  }
+
+  let appId: string | null = null
+  if (body.app_id !== undefined && body.app_id !== null) {
+    if (typeof body.app_id !== 'string' || !isUuid(body.app_id)) {
+      return c.json({ error: 'Bad Request', message: 'app_id must be a UUID' }, 400)
+    }
+    // 校验 app 存在且属于这个 project
+    const appRes = await pool.query<AppRow>(
+      `SELECT id FROM apps WHERE id = $1 AND project_id = $2`,
+      [body.app_id, projectId],
+    )
+    if (appRes.rowCount === 0) {
+      return c.json({ error: 'Not Found', message: 'app not found in this project' }, 404)
+    }
+    appId = body.app_id
+  }
+
+  // 生成 channel 名称（UUID 前 8 位 + 时间戳）
+  const channelName = `ch-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+
+  // webhook shared secret（per-channel）
+  const webhookSecret = `wh-${channelName}-${Date.now()}`
+
+  // prompt 模板（简单版，后续可扩展）
+  const promptTemplate = '用户消息：{user.content}，项目上下文：{project_context}'
+
+  // gateway callback URL（容器内走服务名）
+  const callbackUrl = `http://gateway:4000/api/internal/hermes/callback`
+
+  // 事务：创建 channel + 调 hermes webhook subscribe
+  const client = await pool.connect()
+  try {
+    await client.query('BEGIN')
+
+    // 1) INSERT chat_channels
+    const insert = await client.query<ChatChannelRow>(
+      `INSERT INTO chat_channels (project_id, app_id, owner_id, hermes_webhook_name, status, title)
+       VALUES ($1, $2, $3, $4, 'active', $5)
+       RETURNING id, project_id, app_id, owner_id, hermes_webhook_name, hermes_session_id,
+                 status, last_active_at, title, meta, created_at, updated_at`,
+      [projectId, appId, userId, channelName, `Channel ${channelName}`],
+    )
+
+    if (insert.rowCount !== 1 || !insert.rows[0]) {
+      throw new Error('chat_channels insert returned no row')
+    }
+
+    const channel = insert.rows[0]
+
+    // 2) 调 hermes webhook subscribe（同步等，失败能 rollback）
+    await hermesWebhookClient.createChannel(
+      channelName,
+      promptTemplate,
+      callbackUrl,
+      webhookSecret,
+    )
+
+    // 3) 存 webhook secret 到 channel meta（后续验签用）
+    await client.query(
+      `UPDATE chat_channels SET meta = jsonb_set(meta, '{webhook_secret}', $1::jsonb) WHERE id = $2`,
+      [JSON.stringify(webhookSecret), channel.id],
+    )
+
+    await client.query('COMMIT')
+
+    return c.json({ channel: channelToDto(channel) }, 201)
+  } catch (err) {
+    await client.query('ROLLBACK')
+    const msg = err instanceof Error ? err.message : String(err)
+    console.error(`[channels] create failed: ${msg}`)
+    return c.json(
+      { error: 'Internal Server Error', message: 'failed to create channel' },
+      500,
+    )
+  } finally {
+    client.release()
+  }
+})
+
+// ============================================================
+// GET /:cid —— 单个 channel
+// ============================================================
+channelsRoute.get('/:cid', async (c) => {
+  const userId = userIdOrThrow(c)
+  const projectId = projectIdOrThrow(c)
+  const channelId = channelIdOrThrow(c)
+
+  const check = await assertProjectOwner(projectId, userId)
+  if (!check.ok) return check.response
+
+  if (!isUuid(channelId)) {
+    return c.json({ error: 'Bad Request', message: 'channel id must be a UUID' }, 400)
+  }
+
+  const result = await pool.query<ChatChannelRow>(
+    `SELECT id, project_id, app_id, owner_id, hermes_webhook_name, hermes_session_id,
+            status, last_active_at, title, meta, created_at, updated_at
+     FROM chat_channels
+     WHERE id = $1 AND project_id = $2`,
+    [channelId, projectId],
+  )
+
+  if (result.rowCount === 0) {
+    return c.json({ error: 'Not Found', message: 'channel not found' }, 404)
+  }
+
+  return c.json({ channel: channelToDto(result.rows[0]) }, 200)
+})
+
+// ============================================================
+// PATCH /:cid —— 改 channel（title / status）
+// ============================================================
+interface UpdateChannelBody {
+  title?: unknown
+  status?: unknown
+}
+
+channelsRoute.patch('/:cid', async (c) => {
+  const userId = userIdOrThrow(c)
+  const projectId = projectIdOrThrow(c)
+  const channelId = channelIdOrThrow(c)
+
+  const check = await assertProjectOwner(projectId, userId)
+  if (!check.ok) return check.response
+
+  if (!isUuid(channelId)) {
+    return c.json({ error: 'Bad Request', message: 'channel id must be a UUID' }, 400)
+  }
+
+  const raw = await c.req.text()
+  if (raw.length === 0) {
+    return c.json({ error: 'Bad Request', message: 'body required' }, 400)
+  }
+
+  let body: UpdateChannelBody
+  try {
+    body = JSON.parse(raw) as UpdateChannelBody
+  } catch {
+    return c.json({ error: 'Bad Request', message: 'body must be valid JSON' }, 400)
+  }
+
+  // 校验 channel 归属
+  const existing = await pool.query<{ id: string }>(
+    `SELECT id FROM chat_channels WHERE id = $1 AND project_id = $2`,
+    [channelId, projectId],
+  )
+  if (existing.rowCount === 0) {
+    return c.json({ error: 'Not Found', message: 'channel not found' }, 404)
+  }
+
+  // 构建动态 SET
+  const sets: string[] = []
+  const values: unknown[] = []
+  let idx = 1
+
+  if (body.title !== undefined) {
+    if (typeof body.title !== 'string') {
+      return c.json({ error: 'Bad Request', message: 'title must be a string' }, 400)
+    }
+    sets.push(`title = $${idx}`)
+    values.push(body.title)
+    idx++
+  }
+
+  if (body.status !== undefined) {
+    if (!['active', 'idle', 'error', 'archived'].includes(body.status as string)) {
+      return c.json({ error: 'Bad Request', message: 'status must be active/idle/error/archived' }, 400)
+    }
+    sets.push(`status = $${idx}`)
+    values.push(body.status)
+    idx++
+  }
+
+  if (sets.length === 0) {
+    return c.json({ error: 'Bad Request', message: 'no valid fields to update' }, 400)
+  }
+
+  sets.push(`updated_at = NOW()`)
+  values.push(channelId, projectId)
+
+  const result = await pool.query<ChatChannelRow>(
+    `UPDATE chat_channels
+     SET ${sets.join(', ')}
+     WHERE id = $${idx} AND project_id = $${idx + 1}
+     RETURNING id, project_id, app_id, owner_id, hermes_webhook_name, hermes_session_id,
+               status, last_active_at, title, meta, created_at, updated_at`,
+    values,
+  )
+
+  return c.json({ channel: channelToDto(result.rows[0]) }, 200)
+})
+
+// ============================================================
+// DELETE /:cid —— 删 channel（unsubscribe hermes + CASCADE 清 messages）
+// ============================================================
+channelsRoute.delete('/:cid', async (c) => {
+  const userId = userIdOrThrow(c)
+  const projectId = projectIdOrThrow(c)
+  const channelId = channelIdOrThrow(c)
+
+  const check = await assertProjectOwner(projectId, userId)
+  if (!check.ok) return check.response
+
+  if (!isUuid(channelId)) {
+    return c.json({ error: 'Bad Request', message: 'channel id must be a UUID' }, 400)
+  }
+
+  // 查 channel（拿 webhook name 用于 unsubscribe）
+  const existing = await pool.query<ChatChannelRow>(
+    `SELECT id, hermes_webhook_name FROM chat_channels WHERE id = $1 AND project_id = $2`,
+    [channelId, projectId],
+  )
+  if (existing.rowCount === 0) {
+    return c.json({ error: 'Not Found', message: 'channel not found' }, 404)
+  }
+
+  const channel = existing.rows[0]
+
+  // 事务内：断引用 + 删 channel
+  const client = await pool.connect()
+  try {
+    await client.query('BEGIN')
+
+    // 断 app_versions.source_chat_id 引用（保持 app_version 历史完整）
+    await client.query(
+      `UPDATE app_versions SET source_chat_id = NULL WHERE source_chat_id = $1`,
+      [channelId],
+    )
+
+    // 删 channel（chat_messages / message_attachments 通过 CASCADE 自动清）
+    await client.query(`DELETE FROM chat_channels WHERE id = $1`, [channelId])
+
+    await client.query('COMMIT')
+  } catch (err) {
+    await client.query('ROLLBACK')
+    const msg = err instanceof Error ? err.message : String(err)
+    console.error(`[channels] delete db failed: ${msg}`)
+    return c.json(
+      { error: 'Internal Server Error', message: 'failed to delete channel' },
+      500,
+    )
+  } finally {
+    client.release()
+  }
+
+  // 调 hermes webhook unsubscribe（失败不影响已删数据）
+  try {
+    await hermesWebhookClient.deleteChannel(channel.hermes_webhook_name)
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    console.warn(`[channels] hermes unsubscribe failed (non-fatal): ${msg}`)
+  }
+
+  return c.body(null, 204)
+})
