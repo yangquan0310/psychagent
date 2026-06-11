@@ -9,7 +9,6 @@ import { computed, ref, reactive } from 'vue'
 import { useRoute } from 'vue-router'
 
 import ChannelList from '@/components/chat/ChannelList.vue'
-import ArtifactPreview from '@/components/chat/ArtifactPreview.vue'
 import ProgramCodePanel from '@/views/chat/ProgramCodePanel.vue'
 import ProgramPreview from '@/views/chat/ProgramPreview.vue'
 import { listMessages, sendStreamMessage } from '@/api/chat'
@@ -121,6 +120,17 @@ async function loadMessages(): Promise<void> {
   try {
     const res = await listMessages(projectId.value, activeChannelId.value)
     messages.value = res.messages
+    
+    // 自动设置最新包含 HTML 的消息用于渲染
+    for (let i = res.messages.length - 1; i >= 0; i--) {
+      const msg = res.messages[i]
+      if (msg.attachments && (msg.attachments as any).program_js) {
+        latestMessage.value = msg
+        return
+      }
+    }
+    // 如果没有找到包含 HTML 的消息，清空预览
+    latestMessage.value = null
   } catch (err) {
     console.error('[ChatTabView] load messages failed:', err)
   }
