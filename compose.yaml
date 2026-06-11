@@ -193,6 +193,8 @@ services:
       # - ANTHROPIC_API_KEY=
       # - DEEPSEEK_API_KEY=
       # - DASHSCOPE_API_KEY=
+      # MiniMax API Key（当前使用的 LLM provider）
+      - MINIMAX_API_KEY=${MINIMAX_API_KEY}
     depends_on:
       ollama:
         condition: service_started
