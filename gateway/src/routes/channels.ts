@@ -21,7 +21,7 @@
 import { Hono } from 'hono'
 
 import { pool } from '../db.js'
-import type { ChatChannelRow, ProjectRow, AppRow } from '../db.js'
+import type { ChatChannelRow, ChatMessageRow, ProjectRow, AppRow } from '../db.js'
 import { requireUser, getUser } from '../middleware/auth.js'
 import { hermesWebhookClient } from '../services/hermesWebhook.js'
 
@@ -438,6 +438,176 @@ channelsRoute.delete('/:cid', async (c) => {
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     console.warn(`[channels] hermes unsubscribe failed (non-fatal): ${msg}`)
+  }
+
+  return c.body(null, 204)
+})
+
+// ============================================================
+// Messages 路由
+// 挂载在 /api/projects/:pid/channels/:cid/messages
+// ============================================================
+
+/** 安全取 :cid path param（messages 路由用） */
+function messagesChannelIdOrThrow(c: import('hono').Context): string {
+  const id = c.req.param('cid')
+  if (typeof id !== 'string' || id.length === 0) {
+    throw new Error('[channels] :cid path param missing')
+  }
+  return id
+}
+
+/**
+ * GET /api/projects/:pid/channels/:cid/messages —— 列消息
+ */
+channelsRoute.get('/:cid/messages', async (c) => {
+  const userId = userIdOrThrow(c)
+  const projectId = projectIdOrThrow(c)
+  const channelId = messagesChannelIdOrThrow(c)
+
+  const check = await assertProjectOwner(projectId, userId)
+  if (!check.ok) return check.response
+
+  if (!isUuid(channelId)) {
+    return c.json({ error: 'Bad Request', message: 'channel id must be a UUID' }, 400)
+  }
+
+  // 校验 channel 归属
+  const channelRes = await pool.query<{ id: string }>(
+    `SELECT id FROM chat_channels WHERE id = $1 AND project_id = $2`,
+    [channelId, projectId],
+  )
+  if (channelRes.rowCount === 0) {
+    return c.json({ error: 'Not Found', message: 'channel not found' }, 404)
+  }
+
+  const msgRes = await pool.query<ChatMessageRow>(
+    `SELECT id, channel_id, role, content, attachments, status, created_at
+     FROM chat_messages
+     WHERE channel_id = $1
+     ORDER BY created_at ASC`,
+    [channelId],
+  )
+
+  return c.json({ messages: msgRes.rows }, 200)
+})
+
+/**
+ * POST /api/projects/:pid/channels/:cid/messages —— 发送消息（异步 202）
+ */
+interface SendMessageBody {
+  content?: unknown
+}
+
+const CONTENT_MAX = 16_000
+
+channelsRoute.post('/:cid/messages', async (c) => {
+  const userId = userIdOrThrow(c)
+  const projectId = projectIdOrThrow(c)
+  const channelId = messagesChannelIdOrThrow(c)
+
+  const check = await assertProjectOwner(projectId, userId)
+  if (!check.ok) return check.response
+
+  if (!isUuid(channelId)) {
+    return c.json({ error: 'Bad Request', message: 'channel id must be a UUID' }, 400)
+  }
+
+  // 校验 channel 归属
+  const channelRes = await pool.query<{ id: string }>(
+    `SELECT id FROM chat_channels WHERE id = $1 AND project_id = $2`,
+    [channelId, projectId],
+  )
+  if (channelRes.rowCount === 0) {
+    return c.json({ error: 'Not Found', message: 'channel not found' }, 404)
+  }
+
+  // 解析 body
+  let body: SendMessageBody
+  try {
+    body = (await c.req.json()) as SendMessageBody
+  } catch {
+    return c.json({ error: 'Bad Request', message: 'body must be valid JSON' }, 400)
+  }
+
+  if (typeof body.content !== 'string') {
+    return c.json({ error: 'Bad Request', message: 'content is required' }, 400)
+  }
+  const content = body.content.trim()
+  if (content.length === 0) {
+    return c.json({ error: 'Bad Request', message: 'content must not be empty' }, 400)
+  }
+  if (content.length > CONTENT_MAX) {
+    return c.json(
+      { error: 'Bad Request', message: `content too long (max ${CONTENT_MAX})` },
+      400,
+    )
+  }
+
+  // 写 user message
+  const msgRes = await pool.query<ChatMessageRow>(
+    `INSERT INTO chat_messages (channel_id, role, content, attachments, status)
+     VALUES ($1, 'user', $2, '[]'::jsonb, 'ready')
+     RETURNING id, channel_id, role, content, attachments, status, created_at`,
+    [channelId, content],
+  )
+
+  if (msgRes.rowCount !== 1 || !msgRes.rows[0]) {
+    return c.json(
+      { error: 'Internal Server Error', message: 'message insert failed' },
+      500,
+    )
+  }
+
+  // 更新 channel 状态
+  await pool.query(
+    `UPDATE chat_channels SET last_active_at = NOW(), updated_at = NOW() WHERE id = $1`,
+    [channelId],
+  )
+
+  return c.json(
+    {
+      message_id: msgRes.rows[0].id,
+      channel_id: channelId,
+      status: 'accepted',
+    },
+    202,
+  )
+})
+
+/**
+ * DELETE /api/projects/:pid/channels/:cid/messages/:mid —— 删除消息
+ */
+channelsRoute.delete('/:cid/messages/:mid', async (c) => {
+  const userId = userIdOrThrow(c)
+  const projectId = projectIdOrThrow(c)
+  const channelId = messagesChannelIdOrThrow(c)
+  const messageId = c.req.param('mid')
+
+  const check = await assertProjectOwner(projectId, userId)
+  if (!check.ok) return check.response
+
+  if (!isUuid(channelId) || !isUuid(messageId)) {
+    return c.json({ error: 'Bad Request', message: 'invalid id' }, 400)
+  }
+
+  // 校验 channel 归属
+  const channelRes = await pool.query<{ id: string }>(
+    `SELECT id FROM chat_channels WHERE id = $1 AND project_id = $2`,
+    [channelId, projectId],
+  )
+  if (channelRes.rowCount === 0) {
+    return c.json({ error: 'Not Found', message: 'channel not found' }, 404)
+  }
+
+  // 删除消息
+  const delRes = await pool.query(
+    `DELETE FROM chat_messages WHERE id = $1 AND channel_id = $2`,
+    [messageId, channelId],
+  )
+
+  if (delRes.rowCount === 0) {
+    return c.json({ error: 'Not Found', message: 'message not found' }, 404)
   }
 
   return c.body(null, 204)
