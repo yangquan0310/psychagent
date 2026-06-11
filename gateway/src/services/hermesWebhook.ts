@@ -30,7 +30,7 @@ import { env } from '../env.js'
 const HERMES_WEBHOOK_URL = process.env.HERMES_WEBHOOK_URL ?? 'http://hermes:8644'
 
 /** .hermes 目录路径（bind mount） */
-const HERMES_DATA_DIR = process.env.HERMES_DATA_DIR ?? '/opt/data'
+const HERMES_DATA_DIR = process.env.HERMES_DATA_DIR ?? '/opt/hermes-data'
 
 /** webhook_subscriptions.json 路径 */
 const WEBHOOK_SUBS_FILE = join(HERMES_DATA_DIR, 'webhook_subscriptions.json')

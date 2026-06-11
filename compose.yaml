@@ -65,6 +65,7 @@ services:
       - ./ops:/workspace/ops
       - ./package.json:/workspace/package.json:ro
       - ./pnpm-workspace.yaml:/workspace/pnpm-workspace.yaml:ro
+      - ./.hermes:/opt/hermes-data
     environment:
       - NODE_ENV=development
       # 容器内通过服务名访问 hermes（独立容器）
