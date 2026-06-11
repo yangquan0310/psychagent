@@ -39,12 +39,12 @@ import type { AppRow } from '../db.js'
 
 export const artifactRoute = new Hono()
 
-//全部受 requireHermes保护 —— service-to-service鉴权
-artifactRoute.use('*', requireHermes)
+// 注意：requireHermes 只应用到 POST /artifact-upload，不是所有路由
+// 否则会拦截 /api/apps/:id 等其他路由
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 function isUuid(s: string): boolean {
- return UUID_RE.test(s)
+  return UUID_RE.test(s)
 }
 
 // multer memoryStorage —— 文件 bytes留内存，不落盘
@@ -54,6 +54,8 @@ const memoryStorage = multer.memoryStorage()
 /** 上限1MB ——跟 services/appVersionService.ts:26 MAX_PROGRAM_HTML_BYTES 对齐 */
 const MAX_HTML_BYTES =1_000_000
 
+// ============================================================
+// POST /api/artifact-upload —— Hermes 上传 HTML 程序
 // ============================================================
 // POST /api/artifact-upload —— Hermes 上传 HTML 程序
 // ============================================================
@@ -67,12 +69,13 @@ interface ArtifactUploadResponse {
 }
 
 artifactRoute.post(
- '/artifact-upload',
- multerSingle('file', memoryStorage, { maxBytes: MAX_HTML_BYTES }),
- async (c) => {
- // ----------0)鉴权已通过（requireHermes middleware） ----------
- //留个 sanity check ——防止中间件顺序被搞错
- getHermes(c)
+  '/artifact-upload',
+  requireHermes,  // 只在这个路由应用 requireHermes
+  multerSingle('file', memoryStorage, { maxBytes: MAX_HTML_BYTES }),
+  async (c) => {
+  // ----------0)鉴权已通过（requireHermes middleware） ----------
+  //留个 sanity check ——防止中间件顺序被搞错
+  getHermes(c)
 
  // ----------1)解析 multer 结果 ----------
  const { file, body } = getMulter(c)
