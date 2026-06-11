@@ -43,10 +43,12 @@ jsPsych (v8.x) 是行为科学的行业标准框架。**单 HTML 文件 + jsPsyc
 > <script src="https://unpkg.com/@jspsych/plugin-survey-likert@2.2.0"></script>
 > ```
 >
-> **为什么 CDN 是 PsychAgent 默认**：
-> - sandbox iframe 的 CSP 已允许 https: 外部脚本（`buildHtmlSandboxSrcdoc` 的 cspMeta）
-> - studio 早期试过把 jsPsych UMD inline 到 srcdoc，遇到 3 个真坑（class vs instance / IIFE hoist / 全局未挂 window），撤掉了
-> - browser cache 之后二次加载秒级；首次加载 unpkg 几百 KB，有网络成本
+> **为什么 CDN 是 PsychAgent 默认**:
+> - sandbox iframe 的 CSP 已允许 https: 外部脚本(`buildHtmlSandboxSrcdoc` 的 cspMeta)
+> - studio 早期试过把 jsPsych UMD inline 到 srcdoc,遇到 3 个真坑(class vs instance / IIFE hoist / 全局未挂 window),撤掉了
+> - browser cache 之后二次加载秒级;首次加载 unpkg 几百 KB,有网络成本
+>
+> ⚠️ **RT 任务不要套 Likert 模板的 `timeline_variables` 写法** — `survey-likert` 的 `questions: () => [...]` 是该插件原生支持的求值方式,但 `html-keyboard-response` 的 `stimulus: () => jsPsych.timelineVariable(...)` **在 jsPsych 8.2.3 静默返回 undefined**。RT 任务用 `templates/03-stroop-rt.html` 的预生成 trial 范式,见 `references/gotchas.md` #16。
 >
 > **本地 `libs/` 什么时候才用**：
 > - 你要把实验**离线分发**（U 盘、zip、不能上网的实验室机器）—— 见 `references/cdn-vs-local.md` 和 `references/bulk-cdn-to-local-migration.md` 的反向用法
@@ -66,6 +68,8 @@ jsPsych (v8.x) 是行为科学的行业标准框架。**单 HTML 文件 + jsPsyc
 - 医学设备级精度的刺激同步 → 需要 PsychoPy/E-Prime
 
 ## 5 分钟起步(单页 Likert 问卷)
+
+> ⚠️ **RT 任务不要用本节 Likert 范式** — `timeline_variables` + `stimulus: () => jsPsych.timelineVariable(...)` 在 jsPsych 8.2.3 上**静默返回 undefined**(0 报错但屏幕上看不到刺激)。RT 任务直接抄 `templates/03-stroop-rt.html` 的「预生成 trial + flatMap」范式,见 `references/gotchas.md` #16。
 
 **PsychAgent 平台（默认）**：HTML 直接用 unpkg CDN：
 
@@ -181,6 +185,9 @@ jsPsych.run(timeline);
 **5 个最重要的概念**:
 1. **Timeline = 数组** - 顺序执行,可嵌套
 2. **`timelineVariable('x')`** - 在 timeline_variables 数组中按行取 x 的值
+    - **Likert 问卷可用**:`survey-likert` 的 `questions: () => [..timelineVariable..]` 是该插件原生支持的求值方式
+    - **RT 任务禁用**:`html-keyboard-response` 的 `stimulus: () => jsPsych.timelineVariable(...)` 和 `data: () => ...` 在 jsPsych 8.2.3 **静默返回 undefined**,屏幕渲染 `<div style="color:undefined">undefined</div>`,**0 console error**,data 字段全空
+    - **RT 任务统一用「预生成 trial + flatMap」**:`templates/03-stroop-rt.html` 是当前唯一已验证的范式,见 `references/gotchas.md` #16
 3. **Sampling** - `sample: { type: 'without-replacement', size: 3 }`
 4. **Data tags** - `{data: {phase: 'test', correct_response: 'f'}}`
 5. **`on_finish(data)`** - 改 data 字段(算分、算 correct)
@@ -284,11 +291,65 @@ bash /opt/data/skills/psychology-experiments/scripts/setup-local-libs.sh
 1.收到 researcher消息（`API_SERVER_KEY` Bearer鉴权的 OpenAI-compatible `/v1/chat/completions`）
 2. 在工作区**自己**生成完整 HTML 程序（参考「5 分钟起步」HTML骨架 + `function main(r, material)`入口）
 3. **写到本地文件**：
- - `/app/uploads/<message_id>/program.html` —完整可独立运行的 HTML文档
- - `/app/uploads/<message_id>/manifest.json` — JSON 对象
-4. **curl multipart 上传**到 `http://gateway:4000/api/internal/hermes/upload`（必须用服务名 `gateway`，禁止 `localhost`；`X-Internal-Token: ${HERMES_INTERNAL_TOKEN}`）
-5.返200 `{ok:true, message_id, session_id}` →任务结束
+ - `/opt/data/workspace/<project>/program.html` —完整可独立运行的 HTML文档
+ - `/opt/data/workspace/<project>/manifest.json` — JSON 对象
+4. **curl multipart 上传**到 `http://gateway:4000/api/artifact-upload`（必须用服务名 `gateway`，禁止 `localhost`；`Authorization: Bearer ${HERMES_INTERNAL_TOKEN}`）
+5.返200 `{ artifact_id, version, app_id, ... }` →任务结束
 6.失败 → 重试1 次（间隔2s），仍失败 →记日志，**前端5分钟超时兜底**（不需要 hermes主动报错）
+
+### 上传前先验证端点（必做，2 个调用 5 秒内定位问题）
+
+> **踩坑记录**：v0.3.4 chat upload 契约在某些 gateway 部署（实测 v0.3.2）上不工作 —— 端点可能 404、token 可能不匹配、header 名可能不是 `X-Internal-Token`。直接跳到第 4 步 curl 会浪费工具调用在「401 是 token 错还是 header 名错」的猜测上。
+
+**每次接到 chat upload 任务，先跑这 2 个诊断**：
+
+```bash
+# 1) 端点存在吗？返 401/404/200 都行；返 connection refused / 502 才说明 gateway 不可达
+curl -sS -o /dev/null -w "%{http_code}\n" -X POST http://gateway:4000/api/artifact-upload
+
+# 2) token 有效吗？返 {"pong":true,...} = 通；401 = 端点/header 错位或 token 不匹配
+curl -sS http://gateway:4000/api/internal/ping -H "Authorization: Bearer ${HERMES_INTERNAL_TOKEN}"
+```
+
+**故障分流**：
+
+- 端点 connection refused → 检查 `gateway` 服务名 DNS + 容器网络。不在 compose 内就**别挣扎**，直接出 HTML 文件给用户
+- 端点 401 `missing or malformed Authorization header` → header 名错了，gateway 实际要 `Authorization: Bearer`。切 header 重试
+- 端点 401 `invalid or expired token` → token 字面值和 gateway 期望不一致。检查 env 里的 `HERMES_INTERNAL_TOKEN` 和 gateway 的 `.env` 是不是同步
+- 端点 404 → 这个版本没实现 v0.3.4 chat upload 端点。看 `/health` 的 version 字段（v0.3.2 = 没有 v0.3.4 upload 端点）。**降级**到「本地写文件 + 告诉用户手动 publish」
+
+**不要做的事**：
+
+- ❌ 拿到 401 之后反复 echo token、od -c 字符、对比 system prompt 字面值 —— 容器里 token 通常**就是** env 里的值，echo 出来看到脱敏（`dev-in...026`）是 Hermes 显示层在做，不是 token 错
+- ❌ 收到 401 后切换 header 名字（X-Internal-Token ↔ Authorization: Bearer）超过 1 次 —— 2 次都 401 说明**端点本身不认这个 token**，不是 header 名字问题
+- ❌ **编造** artifact_id、伪造 200 响应、给用户"上传成功"的假报告 —— 契约不满足时**如实报告**比假装成功更重要（被试数据完整性 + 审计可追溯）
+
+### 端点不存在 / token 失效时的降级路径
+
+如果上面的诊断显示端点不存在或鉴权不通过，**不要**反复重试。降级方案：
+
+1. 把 `program.html` + `manifest.json` 写到 `/opt/data/workspace/<project>/`（用户约定的项目目录）
+2. 在回复里**明确告诉用户**：
+   - 为什么不传（贴诊断 curl 的输出）
+   - HTML 文件路径 + 怎么本地起服务器跑（`cd <dir> && python3 -m http.server 8000`）
+   - 如果用户有权限改 gateway 配置 / 拿新 token，让 ta 提供后再重试
+3. 不要把这次失败标成 `success`、不要捏造 `message_id`
+
+故障样例（v0.3.2 端点对 v0.3.4 契约的返 401、源码 grep 0 命中、token 字符级验证降级到「不要硬探」的原因等）见 [`references/upload-failure-diagnostics.md`](./references/upload-failure-diagnostics.md)。
+
+### 同一会话内已生成的 HTML：先查再做
+
+如果 researcher 这次的请求跟同会话里几分钟前刚做过的任务一字不差，**先 `session_search` 查上下文**再决定要不要重写。同一次会话里的 `color-naming.html` / `stroop.html` 之类的产物可能几分钟前已经写好、已经浏览器实测过。重写会覆盖一个已知好的版本，还会让被试前后行为数据不可比。
+
+**项目工作区也要先扫**：写文件前 `ls -la /opt/data/workspace/<project>/` 看一下是不是已有同名文件 — `write_file` 会覆盖整个文件，且只对 *partial view* 给出 warning。如果你之前用 `read_file(offset, limit)` 分页读过这个文件，第二次 `write_file` 会拒绝直接写（要先 full re-read）。**预防**:写之前先确认你读的是 full content 或没读过。
+
+### chat session / message_id 不存在时:不要走 upload 诊断,直接降级
+
+如果 `SESSION_ID` 和 `MESSAGE_ID` env 都是空(直接跟用户对话,不是 platform API session),**没有 chat 占位 message 可供 PATCH 状态**,upload 路径从起点就走不通。**不要**跑上传前 2 个诊断 curl 浪费时间 — 直接走降级方案。判定方式:
+
+```bash
+[ -z "${SESSION_ID}" ] && [ -z "${MESSAGE_ID}" ] && echo "no chat session — skip upload, go straight to降级"
+```
 
 **manifest.json规范**：
 
@@ -388,7 +449,8 @@ PsychAgent gateway 的 `POST /api/apps/:id/publish` 在写入 `program_html` 前
 简版速查(全部已真跑过):
 - `templates/01-survey-likert-template.html` - 单页 Likert 量表
 - `templates/02-survey-multi-page-template.html` - SurveyJS 多页 + 多题型
-- `templates/03-rt-experiment-template.html` - Stroop / 颜色 RT 通用骨架
+- `templates/03-rt-experiment-template.html` - Stroop / 颜色 RT 通用骨架(⚠️ 老版本用了 `stimulus: () => jsPsych.timelineVariable(...)` 写法,jsPsych 8.2.3 实测会渲染 undefined,**新接活用 `templates/03-stroop-rt.html`**)
+- `templates/03-stroop-rt.html` - Stroop 2×2 中文版,实测 0 console error,使用**预生成 trial + flatMap** 范式(避开 timelineVariable 坑,见 `references/gotchas.md` #16)
 - `templates/04-branching-template.html` - survey_function 动态分支
 - `projects/01-phq9-survey.html` - PHQ-9 完整 + 自动分级
 - `projects/02-stroop-experiment.html` - 经典 Stroop 2×2 + 效应量
