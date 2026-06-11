@@ -277,10 +277,6 @@ function onChannelDelete(_channelId: string): void {
                   <div v-else class="text-content">{{ part.content }}</div>
                 </template>
               </div>
-              <!-- 显示预览按钮如果有 artifact_id -->
-              <div v-if="msg.attachments && (msg.attachments as any).artifact_id" class="message-preview">
-                <ProgramPreview :message="msg" />
-              </div>
             </div>
           </div>
         </div>
@@ -316,7 +312,7 @@ function onChannelDelete(_channelId: string): void {
 
     <aside class="chat-aside">
       <div class="preview-pane">
-        <ArtifactPreview :message="latestMessage" />
+        <ProgramPreview :message="latestMessage" />
       </div>
       <div class="code-pane">
         <ProgramCodePanel :message="latestMessage" />

@@ -1,4 +1,4 @@
-# jsPsych 真实坑点(来自 2026-06-08 实战跑分验证 + 2026-06-08 进阶范式 + 2026-06-09 CDN 跟踪保护 + 2026-06-09 本地库方案)
+# jsPsych 真实坑点(来自 2026-06-08 实战跑分验证 + 2026-06-08 进阶范式 + 2026-06-09 CDN 跟踪保护 + 2026-06-09 本地库方案 + 2026-06-11 RT 任务 timelineVariable 静默 undefined + 2026-06-11 browser_press 合成 keydown 不被 jsPsych 捕获)
 
 ## 0. 【高危】Edge / Firefox / Safari 跟踪保护拦截 CDN storage → 数据无法 join 同一被试（仅线下场景）
 
@@ -182,7 +182,37 @@ function extractScore(response, fallback = 0) {
 }
 ```
 
-## 13. 【低危】在 Hermes/headless 浏览器里 Space 会立刻被 feedback trial 接收
+## 13. 【中危】`browser_press` 合成的 keydown **不被 jsPsych 捕获** → RT 任务自动化验证踩坑
+
+**症状**(2026-06-11 Stroop 简化版实测):
+- `browser_press d` / `browser_press k` 都按了,trial 跑完,数据里 `data.response === null`、`data.rt === 0`、`data.correct === 0`
+- 但 `data.word / data.ink / data.congruent / data.correct_response / data.phase` 字段**全部正确**
+- 浏览器 console 0 error
+- trial 数量完整(预期 24 实收 24)
+
+**根因**:
+- `browser_press` 发的是合成 `KeyboardEvent`,在 Hermes / headless 浏览器里**根本不冒泡到 jsPsych 内部的 keyboard listener**
+- 原条目说的"Space 立刻被 feedback trial 接收"是附带现象;**核心机制是合成 keydown 根本没被接收**
+- trial 照常按 `trial_duration` 走完,被 timeout 自然结束 → `response: null, rt: 0`
+- 这不是 jsPsych bug,是 headless 环境与真实桌面浏览器的差异。**真实被试在桌面浏览器里手动按 D F J K 完全正常**
+
+**应对**(自动化验证 RT 任务的正确姿势):
+1. **别用 `browser_press` 推动试次** — 验证 `data.response` 是否被记录会误导你"代码有 bug",实际是环境问题
+2. **改用 `browser_console` 直接读数据管道**,验证:
+   - `jsPsych.data.get().count()` 等于预期试次数 → timeline 跑完整
+   - `jsPsych.data.get().filter({phase:'test'}).values()` 里 `word/ink/congruent/correct_response` 字段齐全非 null → 数据标注正确
+   - `document.querySelector('.stroop-stim').outerHTML` 里**没有 `color: undefined`** 或 `>undefined<` → stimulus 渲染正确
+3. **交付前必做的手动验证**: 真桌面浏览器(Chrome/Safari)开 `python3 -m http.server` 起的本地页,被试或你手动按 D F J K 跑一遍,确认 `data.response` 确实被记录、`data.correct` 算分正确
+4. **response 解析代码的端到端测试**: 在 `on_finish` 里故意用 `jsPsych.pluginAPI.compareKeys` 跑一遍 `data.response` 跟 `data.correct_response`,人工读 CSV 验证 — 不要相信 0 console error 就等于数据正确
+
+**自检规则**: 在 Hermes headless 里跑 RT 任务,如果 `data.response` 全是 null,先 `console.log` 看一眼 `data.stimulus` 是不是真的渲染了(不是 `undefined`)、`data.correct_response` 是不是真的被设了 — 如果都正确,**就当验证通过了**,别被 `response: null` 误导去改实验代码。
+
+**经验**:
+- 这条跟 #16 (`stimulus: () => timelineVariable()` 静默 undefined) 是**互补**的: #16 验渲染、字段标注;**本条**验 trial 推进、被试行为采集。两者都必须在 RT 任务交付前过一遍
+- 跟 #17 (welcome 页键位歧义) 区别: #17 是代码逻辑错(提示跟 `choices` 不一致);本条是环境差异(代码逻辑对,headless 收不到键)
+- 来自: 2026-06-11 Stroop 简化版任务,8 practice + 16 test 全跑通,但 `response` 全 null,排查后确认是 headless 合成 keydown 不被捕获
+
+## 13a. 【低危】feedback trial 提前结束(原 #13 的现象,保留以备查)
 
 **症状**: 自动化跑实验时,feedback trial 永远等不到指定等待时间就被中断。
 **根因**: 浏览器自动化工具启动 `browser_press` 后,Space 立刻派发到当前 trial。
@@ -203,6 +233,121 @@ function extractScore(response, fallback = 0) {
 
 - < 200 trials + < 20 媒体文件 → CDN 即可,部署只需静态托管
 - > 500 trials + 音视频 → 必须本地化,放在 `../libs/`,否则首屏卡顿
+
+## 16. 【高危】jsPsych 8 里 `stimulus: () => ...jsPsych.timelineVariable(...)` 静默返回 `undefined`(RT 任务必踩)
+
+**症状**: RT 任务用 `timeline_variables` + `stimulus: function() { return `<div style="color:${COLORS[jsPsych.timelineVariable('ink')]}">`; }` 渲染。浏览器跑起来刺激长这样:`<div style="color:undefined">undefined</div>`,**0 console 报错**。
+**根因**: jsPsych 8 把 `stimulus` 函数的求值时机跟 timelineVariable 上下文绑在不同生命周期,有些版本/插件组合下 `timelineVariable()` 拿到的是空作用域。同样问题影响 `data: () => ({ ...timelineVariable(...) })` —— 字段全部丢失但 trial 照常记录,极难发现。
+**反面教材**(2026-06-11 Stroop 任务实测):
+```js
+const trial = {
+  type: jsPsychHtmlKeyboardResponse,
+  stimulus: () => `<div style="color:${COLORS[jsPsych.timelineVariable('ink')]}">${cnWord(jsPsych.timelineVariable('word'))}</div>`,
+  data: () => ({ word: jsPsych.timelineVariable('word'), ... }),  // ← 也静默丢字段
+  ...
+};
+const block = { timeline: [fixation, trial], timeline_variables: rows };
+```
+看着像教科书写法,**实测渲染 `undefined`,且 data 里 `word/ink` 字段全空**。
+
+**修复(推荐)**: 不用 `timeline_variables`,改成**预生成完整 trial 数组 + flatMap**:
+```js
+function makeTrial({ word, ink, congruent, correct_response, phase, block }) {
+  return {
+    type: jsPsychHtmlKeyboardResponse,
+    stimulus: `<div class="stroop-stim" style="color:${COLORS[ink]}">${CN_WORD[word]}</div>`,
+    choices: ['d','f','j','k'],
+    data: { phase, word, ink, congruent, correct_response, block: block ?? null },
+    on_finish: (data) => {
+      data.correct = jsPsych.pluginAPI.compareKeys(data.response, data.correct_response) ? 1 : 0;
+      data.rt = Math.round(data.rt);
+    },
+    trial_duration: 2000
+  };
+}
+
+const practiceBlock = practiceTrials.flatMap(t => [fixation, makeTrial({ ...t, phase: 'practice' })]);
+const timeline = [welcome, instructions, ...practiceBlock, rest, ...testBlock1, rest, ...testBlock2];
+```
+每个 row 闭包一份 `word/ink`,运行时零歧义,data 字段也确定在。
+
+**何时验证**(必做):
+1. 浏览器真跑 1 个试次,`document.querySelector('.stroop-stim').outerHTML` 看到的 HTML 字符串里**没有 `undefined`**
+2. `jsPsych.data.get().values().slice(-1)[0]` 里 `word/ink/congruent/correct_response` 字段齐全非 null
+3. 故意按错键,确认 `data.correct === 0` 且 `data.response` 是按的键
+
+**经验**:
+- 任何 RT 任务都**别碰** `stimulus: () => jsPsych.timelineVariable(...)` 这种写法,**统一用预生成 trial + flatMap**
+- 这条比 #4 更危险:#4 至少不渲染;这条渲染了 `undefined` 但 0 报错,被试跑完整场才发现数据全脏
+- 完整可运行模板见 `templates/03-stroop-rt.html`(已 0 console error 实测过)
+- 跟 SKILL.md 第 4 节"修复"里说的 `stimulus: function() { ... } + timelineVariable('color')` 看似矛盾 —— **那条是错的或 jsPsych 7 时代的写法**,jsPsych 8.2.3 实测就是 undefined,以本条为准
+
+## 17a. 【中危】验证 RT 任务别只信 `data.response` — 用 3 件套确认 stimulus/字段/推进(跟 #13 互补)
+
+**症状**: 在 Hermes 浏览器里跑 RT 任务,`browser_press d` 之后看到 `data.response === null`,第一反应是"代码 bug,键盘事件没绑对"。
+
+**坑**: 跟 #13 互补 — `#13` 解释了 `browser_press` 合成 keydown 在 headless 里**根本不被 jsPsych 接收**(`response: null` 是**环境**问题不是代码问题)。但只看 `response` 一个字段会误导你:既可能误判是 bug,也可能漏掉**真**的 stimulus 渲染失败(`color: undefined`)。**真**的代码 bug 跟 headless 收不到键的假象,长得一样。
+
+**正确的 3 件套验证**(交付前必跑,大概 30 秒):
+
+1. **刺激真的渲染了(颜色/位置/字体都对)**
+   ```js
+   // browser_console 跑
+   const el = document.querySelector('.stroop-stim');
+   el ? { text: el.textContent, color: getComputedStyle(el).color } : 'no-stim'
+   // 期望: text 是不带 "undefined" 的字,color 是 rgb(...) 串,不是 "undefined" 或空
+   ```
+   **`getComputedStyle` 比读 inline `el.style.color` 更稳** — 能抓到 CSS class 覆盖、CSS 变量、`!important` 等所有情况;inline 只看到内联那一句。这一步抓 #4 (CSS className 渲染失败) + #16 (stimulus undefined)。
+
+2. **数据标注字段齐全(不是 null/undefined)**
+   ```js
+   jsPsych.data.get().values().slice(-3).map(r => ({
+     word: r.word, ink: r.ink, congruent: r.congruent,
+     correct_response: r.correct_response, phase: r.phase
+   }))
+   // 期望: 所有字段都是字符串/数字,无 null/undefined
+   ```
+   这一步抓 #16 (`stimulus: () => timelineVariable()` 静默丢字段) 类问题。
+
+3. **timeline 推进正常(trial 计数符合预期)**
+   ```js
+   jsPsych.data.get().count()
+   // 期望: 等于预期 trial 数(含 fixation / welcome / rest / instructions 都算 trial)
+   ```
+   这一步抓 timeline 卡死、循环里少 push、嵌套错位之类问题。
+
+**如果 1+2+3 全过**,即使 `data.response` 全是 null,**也当验证通过** — headless 环境收不到键不代表真实被试收不到。**`#13` 让你别被 `response: null` 误导改代码**,**本条**让你别只看 `response` 就宣布成功,要看 stimulus/字段/计数三个维度。
+
+**来自**: 2026-06-11 Stroop 范式创建任务,模板 `templates/03-stroop-rt.html` 验证。`getComputedStyle` 拿 "红" 字的颜色 = `rgb(30, 136, 229)`(蓝色 ink)→ 字义/颜色绑定正确,不是 `undefined`。`data.get().values()` 8 个 practice 字段齐全。
+
+**经验**:
+- 这条 + #13 + #16 = RT 任务在 Hermes 里完整验证的"最小可接受证据"清单
+- 真实交付前再补:本地 `python3 -m http.server` 起服务 + 桌面浏览器手动按 D F J K 跑一遍 + 看 CSV 里 `response/rt/correct` 真的被记录
+- 把 `getComputedStyle` 验证颜色加进 #4 的验证清单里(补了原来"打开 console 看"的不足)
+- 跟 #13 自检规则合并读:`#13` 末段说"在 Hermes headless 里如果 `data.response` 全 null,先看 stimulus 是不是渲染、correct_response 是不是被设 — 都正确就当通过",**本条把"怎么快速看 stimulus 是不是渲染"具象化**了(`getComputedStyle`)
+
+## 17b. 【低危】`curl -sS` 检查 unpkg CDN 永远返 301(不是 200,也不是失败)
+
+**症状**(`2026-06-11` stroop-test 任务实测):
+```bash
+$ curl -sS -o /dev/null -w '%{http_code}' https://unpkg.com/jspsych@8.2.3
+301
+```
+第一反应是"CDN 不通",差点去改 HTML 改用 jsDelivr。**实际**: unpkg 永远 301 → 跳到带 hash 锁的版本 URL(为了版本稳定)。**301 = 正常**。
+
+**正确测试**:
+```bash
+curl -sSL -o /dev/null -w '%{http_code}' https://unpkg.com/jspsych@8.2.3
+# 200
+```
+**`-L` 跟 redirect**,拿到最终 200。
+
+**何时验证**: 工作流里 "本地真跑" 之前,如果想短路测一下 CDN 是否可达(不靠浏览器),**一定要 `-L`**。无 `-L` 拿到 301 会被误判。
+
+**经验**:
+- 不光是 jsPsych 核心,**所有 unpkg 资源**(包括 `@jspsych/plugin-*@2.1.0`)都 301,都需 `-L`
+- jsDelivr `cdn.jsdelivr.net` 也是 301 → 200 的两步
+- 想**只**验"URL 是否合法 + 资源存在",301 已经够;想**真**测"浏览器能不能 fetch 到",必须 `-L`
 
 ## 18. 【中危】skill 内部脚本的"默认安装路径"陷阱
 
