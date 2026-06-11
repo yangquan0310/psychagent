@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 /**
  * 项目详情 —— 4 tabs
  *   Overview    : name / description / status 可编辑 (PATCH)
@@ -39,8 +39,9 @@ import Alert from '@/components/ui/Alert.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import ChatTabView from '@/views/chat/ChatTabView.vue'
+import DataTabView from '@/views/DataTabView.vue'
 
-type TabName = 'overview' | 'materials' | 'chat' | 'danger'
+type TabName = 'overview' | 'materials' | 'chat' | 'data' | 'danger'
 
 const route = useRoute()
 const router = useRouter()
@@ -353,6 +354,7 @@ const canDelete = computed(
             { id: 'overview', label: 'Overview' },
             { id: 'materials', label: 'Materials' },
             { id: 'chat', label: 'AI 协作' },
+            { id: 'data', label: '数据' },
             { id: 'danger', label: 'Danger Zone' },
           ]"
           :key="t.id"
@@ -502,6 +504,11 @@ const canDelete = computed(
       <!-- AI 协作（来自 feature/studio-hermes-chat） -->
       <section v-else-if="tab === 'chat'" class="tab-pane chat-pane anim-fade-in">
         <ChatTabView />
+      </section>
+
+      <!-- 数据 -->
+      <section v-else-if="tab === 'data'" class="tab-pane anim-fade-in">
+        <DataTabView :project-id="projectId" />
       </section>
 
       <!-- Danger Zone -->
