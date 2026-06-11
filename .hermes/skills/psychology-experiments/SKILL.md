@@ -235,6 +235,44 @@ on_finish: () => {
 
 完整内容见 `references/gotchas.md`。**最高频**的 3 个:
 
+### 实验全程纯键盘(无鼠标):`plugin-instructions` + `html-keyboard-response` 范式
+
+**触发场景**: 被试在眼动仪 / fMRI 按键盒 / 严格无障碍 / 自动化测试环境下,要求**整个实验一个鼠标动作都不允许**(包括指导语翻页、开始/继续按钮)。
+
+**关键认识**(jsPsych v8.2.3 + `plugin-instructions@2.1.0` 实测):该插件**默认就是纯键盘**——`key_forward='ArrowRight'`、`key_backward='ArrowLeft'`、`allow_keys=true`,**鼠标翻页按钮需要显式 `show_clickable_nav: true` 才会出现**。所以"删掉鼠标"的最短修改就是把这一行从 `true` 改成 `false`,而不是把整个 plugin 换掉。
+
+**最小修改**(只动 `plugin-instructions` 那一个 trial,其他不动):
+```js
+timeline.push({
+  type: jsPsychInstructions,
+  pages: [ /* ...你的多页指导语... */ ],
+  // 显式声明键盘翻页键 + 关闭鼠标按钮:
+  key_forward: 'ArrowRight',
+  key_backward: 'ArrowLeft',
+  allow_backward: true,
+  allow_keys: true,
+  show_clickable_nav: false,   // ← 关键,默认 false,但很多模板里手贱开了
+  show_page_number: true        // 顺便显示 "Page 1/2" 让被试知道进度
+});
+```
+**在每页指导语末尾加一行键位提示**(`<span class="kbd">→</span> 下一页, <span class="kbd">←</span> 上一页`),别让被试愣着。
+
+**全实验其他 trial 怎么写**:
+- 欢迎页 / 练习反馈 / block 间休息 → `jsPsychHtmlKeyboardResponse` + `choices: [' ']`(空格继续)
+- 注视点 → `jsPsychHtmlKeyboardResponse` + `choices: 'NO_KEYS'`(自动走 `trial_duration`)
+- 主试次 → `jsPsychHtmlKeyboardResponse` + `choices: ['r','y','b','g']`
+- 结束页 → `on_finish` 渲染统计 + 触发 CSV 下载(程序行为,被试无需操作)
+
+**自检规则**: 交付前 `search_files pattern="(onclick|button|clickable_nav|jspsych-btn)"` 扫一遍整份 program.html,应该 0 命中(允许唯一命中是 `show_clickable_nav: false` 这一行关按钮开关)。
+
+**别用 `jsPsychHtmlButtonResponse`**(即便配 `choices: ['开始']`): 它本质就是鼠标按钮,被试必须点。即便加键盘 handler 强行绑空格,行为也不一致(鼠标焦点 / Tab 顺序 / 屏幕阅读器都不友好)。`html-keyboard-response` 是 100% 键盘正确答案。
+
+**反面教材**:从其他项目抄 `plugin-instructions` 模板时,如果看到 `show_clickable_nav: true` + `button_label_next: '下一页'`,那是**桌面浏览器默认用法**的产物,不是 jsPsych 必选项——眼动/fMRI/无障碍场景必须关掉。
+
+**完整案例**: `/opt/data/workspace/color-naming/program.html`(2026-06-12 把 v1 鼠标版改成 v2 纯键盘版,只动了 1 个 trial 块,其余 0 改动)。
+
+
+
 ## 批量迁移 CDN → 本地库
 
 项目里有一堆 HTML 全部用 unpkg/jsDelivr，要批量切到本地 `libs/` 时,完整流程、3 个必踩的坑(路径深度/插件文件名/缺失插件)、Node 验证脚本见 [`references/bulk-cdn-to-local-migration.md`](./references/bulk-cdn-to-local-migration.md)。

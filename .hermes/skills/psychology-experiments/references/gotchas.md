@@ -1,4 +1,4 @@
-# jsPsych 真实坑点(来自 2026-06-08 实战跑分验证 + 2026-06-08 进阶范式 + 2026-06-09 CDN 跟踪保护 + 2026-06-09 本地库方案 + 2026-06-11 RT 任务 timelineVariable 静默 undefined + 2026-06-11 browser_press 合成 keydown 不被 jsPsych 捕获)
+# jsPsych 真实坑点(来自 2026-06-08 实战跑分验证 + 2026-06-08 进阶范式 + 2026-06-09 CDN 跟踪保护 + 2026-06-09 本地库方案 + 2026-06-11 RT 任务 timelineVariable 静默 undefined + 2026-06-11 browser_press 合成 keydown 不被 jsPsych 捕获 + 2026-06-12 plugin-instructions 默认就是纯键盘,鼠标按钮是 opt-in)
 
 ## 0. 【高危】Edge / Firefox / Safari 跟踪保护拦截 CDN storage → 数据无法 join 同一被试（仅线下场景）
 
@@ -401,3 +401,66 @@ timeline.push({
 **验证(交付前必做)**: 在 Hermes browser 里打开 HTML,先看 snapshot 有没有可点 ref,再实际点一次确认能进入下一题。`browser_console` 看有无错误,`browser_snapshot` 看页面是否真的换了内容。
 **自检规则**: 每个 welcome / instruction 页面,prompt 文本里写到的每个键、每个按钮,代码里都得真实能触发 `jsPsych.finishTrial()`。`choices: [' ']` 的 `' '` 是单字符空格,不是 `'space'` 也不是 `'enter'`。
 **来自**: 2026-06-09 Likert 问卷任务,被试反馈"没有题目出现"实际根因
+
+## 19. 【中危】`plugin-instructions` 默认就是纯键盘——鼠标按钮需要显式 opt-in,改"无鼠标"实验时一行就够
+
+**症状**(2026-06-12 color-naming 任务实测):被试反馈"实验有鼠标按钮,我不想用鼠标,改成纯键盘"。改之前以为要重写整个 instruction 插件(用 `html-keyboard-response` 手写多页),实际只需一行。
+
+**根因**(翻 v2.1.0 源码确认):
+```ts
+// @jspsych/plugin-instructions@2.1.0/src/index.ts 的 default 值
+key_forward: { default: "ArrowRight" },
+key_backward: { default: "ArrowLeft" },
+allow_keys: { default: true },                  // 键盘翻页默认开
+show_clickable_nav: { default: false },         // ← 鼠标按钮默认关
+```
+也就是说**"有鼠标按钮的指令页"不是 jsPsych 的默认行为**,是开发者显式写了 `show_clickable_nav: true` 才会出现。改回默认 = 关掉鼠标按钮,被试只能用 →/← 翻页。
+
+**修复(最短)**——只动 `plugin-instructions` 那个 trial:
+```js
+// before
+timeline.push({
+  type: jsPsychInstructions,
+  pages: [...],
+  show_clickable_nav: true,                     // ← 打开鼠标按钮
+  button_label_next: '下一页',
+  button_label_previous: '上一页'
+});
+
+// after
+timeline.push({
+  type: jsPsychInstructions,
+  pages: [...],
+  key_forward: 'ArrowRight',                    // 显式声明,免得改默认值时翻车
+  key_backward: 'ArrowLeft',
+  allow_backward: true,
+  allow_keys: true,
+  show_clickable_nav: false,                    // ← 关键:关掉
+  show_page_number: true                         // 顺便显示 "Page 1/2" 让被试知道进度
+});
+```
+**配套**:在每页指导语末尾加一行键位提示:
+```html
+<p style="margin-top:24px;color:#888">
+  按 <span class="kbd">→</span> 下一页,按 <span class="kbd">←</span> 上一页。
+</p>
+```
+否则被试盯着屏幕不知道按什么键。
+
+**全实验其他 trial 的纯键盘范式**:
+- 欢迎页 / 练习反馈 / block 间休息 → `jsPsychHtmlKeyboardResponse` + `choices: [' ']`(空格继续)
+- 注视点 → `jsPsychHtmlKeyboardResponse` + `choices: 'NO_KEYS'`(自动走 `trial_duration`)
+- 主试次 → `jsPsychHtmlKeyboardResponse` + `choices: ['r','y','b','g']` 等
+- 结束页 → `on_finish` 渲染统计 + 触发 CSV 下载(程序行为,被试无需操作,不算鼠标依赖)
+
+**自检规则**(交付前必做):`search_files pattern="(onclick|button|clickable_nav|jspsych-btn)" <program.html>`,应该 0 命中(允许唯一命中就是 `show_clickable_nav: false` 这一行开关本身)。
+
+**别用 `jsPsychHtmlButtonResponse`**(即便配 `choices: ['开始']`):它本质就是鼠标按钮,被试必须点。即便你额外绑个键盘 handler,Tab 顺序 / 屏幕阅读器 / 焦点都不友好。**纯键盘实验 100% 用 `html-keyboard-response`**。
+
+**常见错误反模式**:从别处抄 `plugin-instructions` 模板时,看到 `show_clickable_nav: true` + `button_label_next: '下一页'` 就以为是"标准用法"——其实**那是桌面浏览器教程模板**,不是 jsPsych 默认。眼动 / fMRI / 按键盒 / 无障碍场景必须关掉。
+
+**自检规则(代码 review 时)**:
+- 看到 `show_clickable_nav: true` + 任务场景是眼动/fMRI/按键盒/无障碍 → 改成 false
+- 看到 `button_label_next/previous` → 鼠标按钮文案,纯键盘场景删掉
+
+**来自**: 2026-06-12 color-naming 任务,用户口头要求"不要按鼠标,只用键盘就能完成实验"。原 program.html 是 v1 桌面版(指导语页有"上一页/下一页"按钮),改成 v2 纯键盘版只动了 1 个 trial 块(`plugin-instructions`),其余 0 改动。修改前 `cp program.html program.html.bak-keyboard-only` 留底。

@@ -67,12 +67,10 @@ services:
       - ./package.json:/workspace/package.json:ro
       - ./pnpm-workspace.yaml:/workspace/pnpm-workspace.yaml:ro
       - ./.hermes:/opt/hermes-data
-      # 匿名卷覆盖子包 node_modules，防止宿主机 bind mount 的
-      # node_modules（含不兼容的 @vitejs/plugin-vue 等）遮蔽 pnpm workspace 链接
-      - /workspace/studio/node_modules
-      - /workspace/gateway/node_modules
-      - /workspace/console/node_modules
-      - /workspace/ops/node_modules
+      - studio-node-modules:/workspace/studio/node_modules
+      - gateway-node-modules:/workspace/gateway/node_modules
+      - console-node-modules:/workspace/console/node_modules
+      - ops-node-modules:/workspace/ops/node_modules
     environment:
       - NODE_ENV=development
       # 容器内通过服务名访问 hermes（独立容器）
@@ -294,3 +292,7 @@ networks:
 volumes:
   postgres-data:
   ollama-data:
+  studio-node-modules:
+  gateway-node-modules:
+  console-node-modules:
+  ops-node-modules:
