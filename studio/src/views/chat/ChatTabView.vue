@@ -170,6 +170,7 @@ async function onSend(): Promise<void> {
   const { eventSource, close } = sendStreamMessage(projectId.value, activeChannelId.value, content)
   
   let fullContent = ''
+  let streamDone = false
   
   eventSource.addEventListener('message', (e) => {
     try {
@@ -199,6 +200,7 @@ async function onSend(): Promise<void> {
           
         case 'done':
           // 完成 - 用最终消息替换临时消息
+          streamDone = true
           const doneIdx = messages.value.findIndex(m => m.id === tempAssistantMsg.id)
           if (doneIdx >= 0) {
             messages.value[doneIdx] = data.message
@@ -222,6 +224,8 @@ async function onSend(): Promise<void> {
   })
   
   eventSource.addEventListener('error', (err) => {
+    // 服务端关闭 SSE 连接后 EventSource 会触发 error，但实际已成功
+    if (streamDone) return
     console.error('[SSE] Connection error:', err)
     sendError.value = '连接失败'
     // 移除临时消息
