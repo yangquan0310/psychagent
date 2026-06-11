@@ -196,10 +196,24 @@ channelsRoute.post('/', async (c) => {
   // gateway callback URL（容器内走服务名）
   const callbackUrl = `http://gateway:4000/api/internal/hermes/callback`
 
-  // 事务：创建 channel + 调 hermes webhook subscribe
+  // 事务：创建 channel + 自动创建 app（如果没有指定）
   const client = await pool.connect()
   try {
     await client.query('BEGIN')
+
+    // 如果没有指定 app_id，自动创建一个 app
+    let finalAppId = appId
+    if (!finalAppId) {
+      const appInsert = await client.query<{ id: string }>(
+        `INSERT INTO apps (project_id, name, status)
+         VALUES ($1, $2, 'draft')
+         RETURNING id`,
+        [projectId, `Channel ${channelName} App`],
+      )
+      if (appInsert.rowCount === 1 && appInsert.rows[0]) {
+        finalAppId = appInsert.rows[0].id
+      }
+    }
 
     // 1) INSERT chat_channels
     const insert = await client.query<ChatChannelRow>(
@@ -207,7 +221,7 @@ channelsRoute.post('/', async (c) => {
        VALUES ($1, $2, $3, $4, 'active', $5)
        RETURNING id, project_id, app_id, owner_id, hermes_webhook_name, hermes_session_id,
                  status, last_active_at, title, meta, created_at, updated_at`,
-      [projectId, appId, userId, channelName, `Channel ${channelName}`],
+      [projectId, finalAppId, userId, channelName, `Channel ${channelName}`],
     )
 
     if (insert.rowCount !== 1 || !insert.rows[0]) {
@@ -566,14 +580,15 @@ channelsRoute.post('/:cid/messages', async (c) => {
     [channelId],
   )
 
-  // 查 channel 的 webhook 信息
-  const channelMetaRes = await pool.query<{ meta: Record<string, unknown>; hermes_webhook_name: string }>(
-    `SELECT meta, hermes_webhook_name FROM chat_channels WHERE id = $1`,
+  // 查 channel 的 app_id
+  const channelAppRes = await pool.query<{ app_id: string | null }>(
+    `SELECT app_id FROM chat_channels WHERE id = $1`,
     [channelId],
   )
+  const app_id = channelAppRes.rows[0]?.app_id
 
   // 调用 Hermes 生成回复（同步调用 OpenAI 兼容端点）
-  const assistantContent = await callHermes(content)
+  const assistantContent = await callHermes(content, app_id || undefined)
 
   // 写 assistant message
   const assistantMsgRes = await pool.query<ChatMessageRow>(
@@ -636,11 +651,40 @@ channelsRoute.delete('/:cid/messages/:mid', async (c) => {
 
 const SYSTEM_PROMPT = `你是 Hermes Agent —— 心理学实验/问卷协作助手。
 你和研究者协同设计心理学实验或问卷。
+
+## 重要：使用 psychology-experiments 技能
+
+当用户请求创建心理学实验、问卷、RT任务、Likert量表等时，你必须使用 psychology-experiments 技能：
+
+1. **加载技能**：调用 /skill psychology-experiments 或在对话中触发技能
+2. **遵循技能指导**：按照 SKILL.md 中的规范创建实验
+3. **使用模板**：参考 templates/ 目录下的模板文件
+
+## 创建实验流程
+
+1. 理解用户需求（实验类型、变量、刺激）
+2. 选择合适的模板或从头创建
+3. **生成完整的 HTML 文件**
+4. **上传到 gateway**（系统提示中会提供 app_id 和上传命令）
+5. 告诉用户上传结果
+
+## 回复格式
+
+创建实验时，你的回复应该包含：
+1. 实验设计说明（简短）
+2. 上传结果（artifact_id 或失败原因）
+3. 运行方式说明
+
 回复要简洁、专业、有帮助。`
 
-async function callHermes(userMessage: string): Promise<string> {
+async function callHermes(userMessage: string, appId?: string): Promise<string> {
   const baseUrl = env.HERMES_URL || 'http://hermes:8642'
   const url = `${baseUrl}/v1/chat/completions`
+
+  // 如果有 app_id，添加到系统提示中
+  const systemPrompt = appId
+    ? `${SYSTEM_PROMPT}\n\n当前 app_id: ${appId}\n上传命令：curl -X POST http://gateway:4000/api/artifact-upload -H "Authorization: Bearer ${env.HERMES_INTERNAL_TOKEN}" -F "file=@/opt/data/workspace/<project>/program.html" -F "app_id=${appId}" -F "manifest={\"materials_used\":[],\"entry_point\":\"main\",\"estimated_duration_sec\":120}"`
+    : SYSTEM_PROMPT
 
   try {
     const res = await fetch(url, {
@@ -651,13 +695,13 @@ async function callHermes(userMessage: string): Promise<string> {
       },
       body: JSON.stringify({
         messages: [
-          { role: 'system', content: SYSTEM_PROMPT },
+          { role: 'system', content: systemPrompt },
           { role: 'user', content: userMessage },
         ],
         max_tokens: 4096,
         temperature: 0.7,
       }),
-      signal: AbortSignal.timeout(120_000),
+      signal: AbortSignal.timeout(300_000), // 5 minutes
     })
 
     if (!res.ok) {
@@ -674,6 +718,6 @@ async function callHermes(userMessage: string): Promise<string> {
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     console.error(`[channels] hermes call failed: ${msg}`)
-    return `[Hermes 调用失败] ${msg}`
+     return `[Hermes 调用失败] ${msg}`
   }
 }

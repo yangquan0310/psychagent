@@ -295,7 +295,7 @@ bash /opt/data/skills/psychology-experiments/scripts/setup-local-libs.sh
 curl -X POST http://gateway:4000/api/artifact-upload \
   -H "Authorization: Bearer ${HERMES_INTERNAL_TOKEN}" \
   -F "file=@/opt/data/workspace/<project>/program.html" \
-  -F "app_id=<项目的app_id>" \
+  -F "app_id=<app_id>" \
   -F "manifest={\"materials_used\":[],\"entry_point\":\"main\",\"estimated_duration_sec\":120}"
 ```
 
@@ -303,7 +303,7 @@ curl -X POST http://gateway:4000/api/artifact-upload \
 
 ### 关键参数说明
 
-- **app_id**：项目的 UUID（用户在 studio 创建 app 时获得）
+- **app_id**：系统提示中会提供当前 channel 的 app_id
 - **manifest**：JSON 字符串，包含 entry_point 和 estimated_duration_sec
 - **HERMES_INTERNAL_TOKEN**：从环境变量读取，用于鉴权
 
@@ -312,7 +312,6 @@ curl -X POST http://gateway:4000/api/artifact-upload \
 如果上传失败（401/404/500），告诉用户：
 - HTML 文件已保存到 `/opt/data/workspace/<project>/`
 - 用户可以在本地运行：`cd /opt/data/workspace/<project> && python3 -m http.server 8000`
-- 或者在 studio 中手动创建 app 并上传 HTML
 
 **不要编造 artifact_id 或伪造成功响应！**
 
@@ -336,6 +335,8 @@ curl -X POST http://gateway:4000/api/artifact-upload \
 **项目工作区也要先扫**：写文件前 `ls -la /opt/data/workspace/<project>/` 看一下是不是已有同名文件 — `write_file` 会覆盖整个文件，且只对 *partial view* 给出 warning。如果你之前用 `read_file(offset, limit)` 分页读过这个文件，第二次 `write_file` 会拒绝直接写（要先 full re-read）。**预防**:写之前先确认你读的是 full content 或没读过。
 
 ### chat session / message_id 不存在时:不要走 upload 诊断,直接降级
+
+> **本节内容已上移到本段顶部的 "Pre-flight check" callout**。pre-flight 命中即降级,**不读**本节。完整复合失败诊断模式见 `references/upload-failure-diagnostics.md` 末段。
 
 如果 `SESSION_ID` 和 `MESSAGE_ID` env 都是空(直接跟用户对话,不是 platform API session),**没有 chat 占位 message 可供 PATCH 状态**,upload 路径从起点就走不通。**不要**跑上传前 2 个诊断 curl 浪费时间 — 直接走降级方案。判定方式:
 
@@ -443,7 +444,8 @@ PsychAgent gateway 的 `POST /api/apps/:id/publish` 在写入 `program_html` 前
 - `templates/02-survey-multi-page-template.html` - SurveyJS 多页 + 多题型
 - `templates/03-rt-experiment-template.html` - Stroop / 颜色 RT 通用骨架(⚠️ 老版本用了 `stimulus: () => jsPsych.timelineVariable(...)` 写法,jsPsych 8.2.3 实测会渲染 undefined,**新接活用 `templates/03-stroop-rt.html`**)
 - `templates/03-stroop-rt.html` - Stroop 2×2 中文版,实测 0 console error,使用**预生成 trial + flatMap** 范式(避开 timelineVariable 坑,见 `references/gotchas.md` #16)
-- `templates/04-branching-template.html` - survey_function 动态分支
+- `templates/04-color-naming-rt.html` - 纯色块命名 RT(无 Stroop 词义冲突),4 色 × 10 重复 + 8 练习,实测 0 console error,色块 div 正常渲染。**任何「颜色命名 / 颜色辨别 / 颜色-键位匹配」类任务都从这个改**。
+- `templates/05-branching-template.html` - survey_function 动态分支
 - `projects/01-phq9-survey.html` - PHQ-9 完整 + 自动分级
 - `projects/02-stroop-experiment.html` - 经典 Stroop 2×2 + 效应量
 - `projects/03-comprehensive-survey.html` - 人口学+PANAS+开放题+CSV
