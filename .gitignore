@@ -55,6 +55,7 @@ Thumbs.db
 coverage/
 .nyc_output/
 *.lcov
+*.lock
 
 # ---- Agent runtime / IDE caches (宿主机污染，AGENTS.md 容器优先) ----
 # 不在宿主机跑 pnpm install / npm install / pnpm dev —— 一律在容器内
@@ -81,20 +82,19 @@ node_modules/        # 已有，但显式列出以明示
 # git rm --cached，工作目录保留（hermes容器启动会自己重建）。
 .hermes/*
 !.hermes/.gitkeep
+!.hermes/AGENTS.md
+!.hermes/SOUL.md
+!.hermes/memories/
+!.hermes/config.yaml
+!.hermes/.env.example
 # 项目级 skill沉淀（v0.3.2改动）
-# v0.3.1 白名单: !.hermes/skills/psych-experiment/
 # v0.3.2扩展: !.hermes/skills/psychology-experiments/
 #
 # 注意：Windows gitignore跨多级目录匹配不稳，对3 层以上文件可能不 un-ignore。
 # 如果未来要把 skill 子目录文件（如 libs/*.js）也进 git，需要在项目根加
 # `git add -f .hermes/skills/...`强制 add，或考虑把项目级 skill拆到独立目录
 # （如 ./docs/skills/）而不是放在 .hermes/skills/。
-!.hermes/skills/psych-experiment/
 !.hermes/skills/psychology-experiments/
-!.hermes/AGENTS.md
-!.hermes/SOUL.md
-!.hermes/memories/
-!.hermes/config.yaml
 
 # ---- Misc ----
 *.tmp
