@@ -598,6 +598,14 @@ channelsRoute.post('/:cid/messages', async (c) => {
     if (result) {
       uploadedArtifactId = result.artifact_id
       htmlContent = result.html
+      
+      // 自动将 app 状态设为 published（实验大厅需要）
+      console.log(`[channels] auto-publishing app ${app_id}`)
+      const updateResult = await pool.query(
+        `UPDATE apps SET status = 'published' WHERE id = $1 AND status = 'draft' RETURNING id, status`,
+        [app_id],
+      )
+      console.log(`[channels] app update result:`, updateResult.rows)
     }
   }
 
@@ -798,6 +806,14 @@ channelsRoute.post('/:cid/messages/stream', async (c) => {
           if (result) {
             uploadedArtifactId = result.artifact_id
             htmlContent = result.html
+            
+            // 自动将 app 状态设为 published（实验大厅需要）
+            console.log(`[channels] auto-publishing app ${app_id}`)
+            const updateResult = await pool.query(
+              `UPDATE apps SET status = 'published' WHERE id = $1 AND status = 'draft' RETURNING id, status`,
+              [app_id],
+            )
+            console.log(`[channels] app update result:`, updateResult.rows)
           }
         }
 
