@@ -215,13 +215,21 @@ channelsRoute.post('/', async (c) => {
 
     const channel = insert.rows[0]
 
-    // 2) 调 hermes webhook subscribe（同步等，失败能 rollback）
-    await hermesWebhookClient.createChannel(
-      channelName,
-      promptTemplate,
-      callbackUrl,
-      webhookSecret,
-    )
+    // 2) 调 hermes webhook subscribe（可选，失败不回滚）
+    // hermes CLI 需要在 hermes 容器内执行，gateway 容器内无法直接调用
+    // 先创建 channel，hermes 集成后续通过 HTTP API 完善
+    try {
+      await hermesWebhookClient.createChannel(
+        channelName,
+        promptTemplate,
+        callbackUrl,
+        webhookSecret,
+      )
+    } catch (err) {
+      // hermes webhook 调用失败，记录警告但不回滚 channel 创建
+      const msg = err instanceof Error ? err.message : String(err)
+      console.warn(`[channels] hermes webhook subscribe failed (non-fatal): ${msg}`)
+    }
 
     // 3) 存 webhook secret 到 channel meta（后续验签用）
     await client.query(
