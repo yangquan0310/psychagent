@@ -13,13 +13,18 @@
 2. **Gateway 后端**：
    - 新增 `services/eventBus.ts`（SSE 推送桥梁）
    - 新增 `services/hermesWebhook.ts`（Hermes webhook 客户端）
-   - 新增 `routes/channels.ts`（channel CRUD）
+   - 新增 `routes/channels.ts`（channel CRUD + messages + SSE 流式输出）
    - 新增 `routes/internal/hermesCallback.ts`（Hermes callback handler）
+   - 自动上传 HTML 到 gateway
+   - 自动将 app 状态设为 `published`
 3. **Studio 前端**：
    - 重写 `api/chat.ts`（channel API + SSE）
    - 新增 6 个组件：ChannelList、ChannelStatusDot、MessageStream、AttachmentPreview、ArtifactPreview、FileUploader
    - 更新 ChatTabView 使用新组件
+   - SSE 流式输出 + 工具折叠
+   - 自动渲染最新 HTML
 4. **Compose**：hermes 服务新增端口 8644（webhook platform）+ 环境变量
+5. **数据展示**：新增 DataTabView 显示实验运行数据
 
 ### 新增端口
 
@@ -44,10 +49,10 @@
 - `DELETE /api/projects/:pid/channels/:cid` — 删除 channel
 
 **Message（新）：**
-- `GET /api/channels/:cid/messages` — 列消息
-- `POST /api/channels/:cid/messages` — 发送消息（异步 202）
-- `DELETE /api/channels/:cid/messages/:mid` — 删除消息
-- `GET /api/channels/:cid/messages?stream=true` — SSE 实时推送
+- `GET /api/projects/:pid/channels/:cid/messages` — 列消息
+- `POST /api/projects/:pid/channels/:cid/messages` — 发送消息（同步 200）
+- `DELETE /api/projects/:pid/channels/:cid/messages/:mid` — 删除消息
+- `POST /api/projects/:pid/channels/:cid/messages/stream` — SSE 实时推送
 
 **Internal（新）：**
 - `POST /api/internal/hermes/callback` — Hermes webhook 回调
@@ -57,6 +62,11 @@
 **兼容层（v0.3.x 旧 API）：**
 - `POST /api/projects/:id/chat/sessions` → 410 Gone
 - `POST /api/projects/:id/chat/sessions/:sid/messages` → 410 Gone
+
+### Bug 修复
+
+- 修复 `artifactRoute` 的 `requireHermes` 中间件拦截所有 `/api/*` 请求的问题
+- 上传 HTML 后自动将 app 状态设为 `published`，解决实验大厅显示"暂未就绪"的问题
 
 ---
 

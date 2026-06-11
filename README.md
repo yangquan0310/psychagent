@@ -92,6 +92,7 @@
 | `ops`           | node:22-alpine + Hono + TS（v0.3.4 启用最小框架）    | **5000**    | 5000       | 运维管理 API（脚手架就绪，业务路由后续补） |
 | `ops`           | 同上                            | **9230**    | 9230       | ops Node inspector（v0.3.4 启用） |
 | `hermes`        | **nousresearch/hermes-agent**   | **8642**    | 8642       | AI Agent Gateway（上游开源镜像）  |
+| `hermes`        | 同上（v0.3.4 启用 webhook）     | **8644**    | 8644       | Hermes webhook platform（v0.3.4 新增） |
 | `hermes`        | 同上（v0.3.4 启用 Dashboard）  | **9119**（127.0.0.1） | 9119 | Web UI 管理 config / API keys / sessions（host 127.0.0.1 only） |
 | `postgres`      | postgres:16-alpine              | **5432**    | 5432       | 主数据存储（用户端 + 管理员端共用） |
 | `ollama`        | ollama/ollama:latest            | **11434**   | 11434      | 本地 LLM 推理                     |
