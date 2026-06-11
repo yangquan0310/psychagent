@@ -3,29 +3,31 @@ name: psychology-experiments
 description: Build psychology experiments and surveys with jsPsych (v7/v8). Use when the user asks to create a behavioral experiment, RT task, Likert scale, questionnaire, or any psychology research tool. Covers timeline architecture, plugin selection, data export, and the canonical pitfalls.
 category: research
 triggers:
-  - jsPsych
-  - psychology experiment
-  - 心理学实验
-  - RT task / reaction time
-  - Likert scale / 李克特
-  - Stroop / 启动范式
-  - questionnaire / 问卷
-  - 实验程序
-  - Prolific / 行为数据收集
-  - multiple object tracking / 多目标追踪 / MTT
-  - recognition memory / 再认记忆 / 图片记忆
-  - signal detection / 信号检测论 / d-prime / 辨别力
-  - canvas animation / 动态刺激 / 帧动画
-  - study-test paradigm / 编码干扰再认
-  - PsychAgent chat 协作生成程序（v0.3.2+）
-  - 写一个实验 / 写个程序 / 生成 app
+ - jsPsych
+ - psychology experiment
+ - 心理学实验
+ - RT task / reaction time
+ - Likert scale / 李克特
+ - Stroop /启动范式
+ - questionnaire /问卷
+ - 实验程序
+ - Prolific /行为数据收集
+ - multiple object tracking / 多目标追踪 / MTT
+ - recognition memory / 再认记忆 / 图片记忆
+ - signal detection / 信号检测论 / d-prime /辨别力
+ - canvas animation /动态刺激 /帧动画
+ - study-test paradigm /编码干扰再认
+ - PsychAgent chat协作生成程序（v0.3.4+，落盘 + 上传）
+ - 写一个实验 /写个程序 / 生成 app
+ - upload-to-gateway / multipart upload / HERMES_INTERNAL_TOKEN
+ - /app/uploads/写盘 + curl 上传 gateway:4000
 ---
 
 # jsPsych 心理学实验 / 问卷开发
 
 jsPsych (v8.x) 是行为科学的行业标准框架。**单 HTML 文件 + jsPsych 库**就能跑一个完整实验（PsychAgent 默认 unpkg CDN；离线分发场景用本地 libs）。
 
-> **使用本 skill 前必读 — 用户工作约定**（v0.3.2 起的硬约定）
+> **使用本 skill 前必读 — 用户工作约定**（v0.3.4起的硬约定）
 >
 > 1. **项目工作目录**：`/opt/data/workspace/<project>/`，**不是** `/opt/data/.hermes/workspace/`。Hermes profile 内部的工作目录（`/opt/data/.hermes/...`）是 agent runtime 用的，跟用户的实际项目目录是两条路径。**所有项目级文件（HTML / libs / README）一律放 `/opt/data/workspace/<project>/`**。
 >
@@ -101,9 +103,41 @@ jsPsych.run(timeline);
 </script>
 ```
 
-**离线分发（U 盘 / 实验室无网机器）**：把 `<script src=...>` 改成 `../libs/...` 相对路径，先在项目根跑 `bash setup-local-libs.sh` 装 libs。详见"## 用户有独立项目目录时"。
+**离线分发（U盘 /实验室无网机器）**：把 `<script src=...>`改成 `../libs/...`相对路径，先在项目根跑 `bash setup-local-libs.sh`装 libs。详见"## 用户有独立项目目录时"。
 
 直接双击这个 HTML 在浏览器打开即可（CDN 版本需要联网）。
+
+### 在 PsychAgent平台里怎么交付（v0.3.4+ chat upload）
+
+> 上面的 HTML 是「程序本身」。在 PsychAgent平台里，你还需要把它**落盘 + multipart 上传**给 gateway，studio 前端才会渲染。**不要再用 `===PROGRAM===`文本块模式**（v0.3.4 起 gateway 不再解析文本）。
+
+1. **写盘**到命名卷挂载点 `/app/uploads/<message_id>/`：
+ ```bash
+ mkdir -p /app/uploads/<message_id>
+ # program.html写到上面这个路径（完整 HTML doc，含 <!DOCTYPE html> + jsPsych CDN + <script>入口 function main(r, material)）
+ # manifest.json写到上面这个路径：
+ cat > /app/uploads/<message_id>/manifest.json <<'JSON'
+ {
+ "materials_used": [],
+ "entry_point": "main",
+ "estimated_duration_sec":120
+ }
+ JSON
+ ```
+2. **curl multipart 上传**到 gateway：
+ ```bash
+ curl -X POST "http://gateway:4000/api/internal/hermes/upload" \
+ -H "X-Internal-Token: ${HERMES_INTERNAL_TOKEN}" \
+ -F "session_id=${SESSION_ID}" \
+ -F "message_id=${MESSAGE_ID}" \
+ -F "program_html=@/app/uploads/${MESSAGE_ID}/program.html" \
+ -F "manifest={\"materials_used\":[],\"entry_point\":\"main\",\"estimated_duration_sec\":120}" \
+ -F "hermes_meta={\"model\":\"hermes-agent\"}" \
+ -F "explanation=这是…"
+ ```
+3.返 `200 {ok:true,...}` →任务结束。studio轮询看到 `status='ready'` 自动渲染。
+
+详细字段表、错误处理、契约状态码、checklist 见 [`references/upload-to-gateway.md`](./references/upload-to-gateway.md)。
 
 ## 插件选择（PsychAgent 平台默认走 unpkg CDN）
 
@@ -219,8 +253,11 @@ on_finish: () => {
 5. **改数据出口**: 把 `displayData()` 换成自动下载或 POST
 6. **跑一遍**: 浏览器开 DevTools 走完全程,console 无报错(尤其看 Tracking Prevention 警告)
 7. **改样式**: 标题/字体/颜色,放 `<style>` 里
-8. **部署到 PsychAgent**: 直接 publish HTML 文档（POST 给 gateway；sandbox iframe 走 CDN 加载 jsPsych）
-9. **离线分发（可选）**: 把整个 `psychology-experiments/` 目录打成 zip + 先跑 `setup-local-libs.sh` 装 libs，被试双击 `templates/...html` 即可
+8. **部署到 PsychAgent（v0.3.4+ chat upload）**:
+ -写 `/app/uploads/<message_id>/program.html` + `manifest.json`
+ - curl multipart 上传到 `gateway:4000/api/internal/hermes/upload`（详见 `references/upload-to-gateway.md`）
+ -返200 → studio 自动看到 `status='ready'` 并渲染
+9. **离线分发（可选）**: 把整个 `psychology-experiments/`目录打成 zip + 先跑 `setup-local-libs.sh`装 libs，被试双击 `templates/...html`即可
 
 ## 离线分发（U 盘 / 无网实验室）：libs 装到项目根（真实目录，不用软链）
 
@@ -238,9 +275,64 @@ bash /opt/data/skills/psychology-experiments/scripts/setup-local-libs.sh
 
 > ⚠️ **v0.3.2 架构变更**：PsychAgent 平台**不再**走 `/opt/data/.hermes/workspace/<project>/` 文件系统路径——所有 hermes 生成的 HTML 文档由 gateway 接收后存 **postgres `app_versions.program_html` TEXT 列**。sandbox iframe 通过 `GET /api/app-versions/:id/program` 拉取，CSP 允许 https: 外部脚本，HTML 直接用 unpkg CDN 引用 jsPsych / plugins（不走 studio inline 路径——inline 路径已被撤，3 个 UMD 坑绕不过去）。HTML 中引用 `../libs/...` 仍 OK 但**离线分发场景才用得上**。详见 `docs/ARCHITECTURE.md`。
 
-## v0.3.2+ 输出契约（publish 端硬校验）
+## v0.3.4+ chat upload契约（与 publish 并存，chat协作走这条）
 
-PsychAgent gateway 的 `POST /api/apps/:id/publish` 在写入 `program_html` 前会跑**最小可运行性校验**，**不满足则直接 400 拒收**（不会被写入 DB、不会出现在被试端）。硬约束如下，**任何 publish 必须全部满足**：
+> **v0.3.4重大变更**：PsychAgent chat协作路径从「截获法」（LLM 输出 `===PROGRAM=== ... ===END===`文本块）改成「**落盘 + 上传法**」。Hermes端负责**生成 +写盘 + 上传**（multipart 到 gateway），gateway端只被动接收。这是为了解决截获法的4 个核心问题（LLM忘加 `===END===` →解析失败 / 长产物 token 超限被截断 / JSON 不合法时 gateway兜底难 /60-120s同步阻塞前端）。详细 multipart字段说明、curl示例、错误处理见 [`references/upload-to-gateway.md`](./references/upload-to-gateway.md)。
+
+**chat upload流程（6步，严格按顺序）**：
+
+1.收到 researcher消息（`API_SERVER_KEY` Bearer鉴权的 OpenAI-compatible `/v1/chat/completions`）
+2. 在工作区**自己**生成完整 HTML 程序（参考「5 分钟起步」HTML骨架 + `function main(r, material)`入口）
+3. **写到本地文件**：
+ - `/app/uploads/<message_id>/program.html` —完整可独立运行的 HTML文档
+ - `/app/uploads/<message_id>/manifest.json` — JSON 对象
+4. **curl multipart 上传**到 `http://gateway:4000/api/internal/hermes/upload`（必须用服务名 `gateway`，禁止 `localhost`；`X-Internal-Token: ${HERMES_INTERNAL_TOKEN}`）
+5.返200 `{ok:true, message_id, session_id}` →任务结束
+6.失败 → 重试1 次（间隔2s），仍失败 →记日志，**前端5分钟超时兜底**（不需要 hermes主动报错）
+
+**manifest.json规范**：
+
+```json
+{
+ "materials_used": ["<material_id>", ...],
+ "entry_point": "main",
+ "estimated_duration_sec":120
+}
+```
+
+- `materials_used`：用到的 material_id列表（不用素材 → `[]`）
+- `entry_point`：program.html 里入口函数名，默认 `"main"`（gateway `programValidator` 用 `new Function('r', 'material', program)`编译）
+- `estimated_duration_sec`：预估全程秒数（整数）
+
+**program.html入口约束**（与 publish契约**完全一致**）：
+
+- 含 `initJsPsych(` / `jsPsych.run(`（硬校验 #4 + #5，参见下面 publish契约）
+- 含 `<script src="...jspsych...">`引用（硬校验 #6）
+-入口函数形式 `function main(r, material) { ... }`，**不要**输出 markdown代码块标记（` ``` `），**不要**用 `===PROGRAM===` / `===END===` 分隔符（gateway 不再解析文本）
+- **不要**在 program块里用服务端代码（Node.js、fs、process）
+- **不要**fetch外部 API（被试数据隐私，AGENTS.md 红线）
+
+**gateway状态码契约**：
+
+- `200 {ok:true, message_id, session_id}` →成功，studio轮询看到 `chat_messages.status='ready'`
+- `400` →字段缺失/UUID不对/JSON不合法 → **不重试**（请求本身问题），填 `hermes_meta.error`二次上传
+- `401` → token错/缺 → 检查 `HERMES_INTERNAL_TOKEN`跟 .env 是否一致
+- `404` → session/message 不存在或不属于 → 检查 message_id是不是当前 assistant占位消息
+- `5xx`/超时 → 重试1 次（2s间隔），仍失败 →记日志
+
+**红线（不要做）**：
+
+- ❌继续用 `===PROGRAM===`文本块模式（gateway 不再解析）
+- ❌容器内绕过 `gateway` 服务名用 `localhost`（容器间必须走服务名，AGENTS.md 红线）
+- ❌往 `/.hermes/`写业务产物（业务数据走 postgres，AGENTS.md 红线）
+- ❌绕过 hermes让 gateway 直接调 Ollama（AGENTS.md 红线）
+- ❌ 在 commit message/日志/注释里写明文被试数据
+
+---
+
+## v0.3.2+ 输出契约（publish端硬校验）
+
+PsychAgent gateway 的 `POST /api/apps/:id/publish` 在写入 `program_html` 前会跑**最小可运行性校验**，**不满足则直接400拒收**（不会被写入 DB、不会出现在被试端）。硬约束如下，**任何 publish 必须全部满足**：
 
 | # | 校验项 | 触发原因 |
 |---|--------|---------|

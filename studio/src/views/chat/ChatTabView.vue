@@ -9,10 +9,9 @@ import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 
 import ChannelList from '@/components/chat/ChannelList.vue'
-import MessageStream from '@/components/chat/MessageStream.vue'
 import ArtifactPreview from '@/components/chat/ArtifactPreview.vue'
 import ProgramCodePanel from '@/views/chat/ProgramCodePanel.vue'
-import { sendMessage } from '@/api/chat'
+import { sendMessage, listMessages } from '@/api/chat'
 import type { ChatMessage } from '@/api/chat'
 
 const route = useRoute()
@@ -20,6 +19,7 @@ const route = useRoute()
 const projectId = computed<string>(() => String(route.params.id ?? ''))
 
 const activeChannelId = ref<string | null>(null)
+const messages = ref<ChatMessage[]>([])
 
 /** sidebar 折叠态 */
 const sidebarCollapsed = ref<boolean>(false)
@@ -50,13 +50,29 @@ function onKeydown(e: KeyboardEvent): void {
   }
 }
 
+async function loadMessages(): Promise<void> {
+  if (!activeChannelId.value) {
+    messages.value = []
+    return
+  }
+  try {
+    const res = await listMessages(projectId.value, activeChannelId.value)
+    messages.value = res.messages
+  } catch (err) {
+    console.error('[ChatTabView] load messages failed:', err)
+  }
+}
+
 async function onSend(): Promise<void> {
   const content = inputText.value.trim()
   if (!content || !activeChannelId.value) return
   sending.value = true
   sendError.value = ''
   try {
-    await sendMessage(projectId.value, activeChannelId.value, content)
+    const res = await sendMessage(projectId.value, activeChannelId.value, content)
+    // 同步响应：直接添加 user + assistant 消息
+    messages.value = [...messages.value, res.user_message, res.assistant_message]
+    latestMessage.value = res.assistant_message
     inputText.value = ''
   } catch (err) {
     sendError.value = (err as Error).message || '发送失败'
@@ -65,14 +81,16 @@ async function onSend(): Promise<void> {
   }
 }
 
-function onChannelSelect(channelId: string): void {
+async function onChannelSelect(channelId: string): Promise<void> {
   activeChannelId.value = channelId
   latestMessage.value = null
+  await loadMessages()
 }
 
 function onChannelDelete(_channelId: string): void {
   activeChannelId.value = null
   latestMessage.value = null
+  messages.value = []
 }
 </script>
 
@@ -90,7 +108,20 @@ function onChannelDelete(_channelId: string): void {
     <section class="chat-main">
       <template v-if="activeChannelId">
         <div class="messages-wrap">
-          <MessageStream :project-id="projectId" :channel-id="activeChannelId" />
+          <div v-if="messages.length === 0" class="messages-empty">
+            <p>暂无消息</p>
+            <p class="sub">在下方输入消息开始与 AI 协作</p>
+          </div>
+          <div v-else class="messages-list">
+            <div
+              v-for="msg in messages"
+              :key="msg.id"
+              :class="['message-item', msg.role]"
+            >
+              <div class="message-role">{{ msg.role === 'user' ? '你' : 'Hermes' }}</div>
+              <div class="message-content">{{ msg.content }}</div>
+            </div>
+          </div>
         </div>
         <div class="composer-wrap">
           <div class="composer">
@@ -163,6 +194,52 @@ function onChannelDelete(_channelId: string): void {
   overflow: hidden;
   display: flex;
   flex-direction: column;
+}
+.messages-empty {
+  margin: auto;
+  text-align: center;
+  color: #94a3b8;
+  font-size: 0.9rem;
+}
+.messages-empty .sub {
+  font-size: 0.8rem;
+  color: #cbd5e1;
+  margin-top: 0.25rem;
+}
+.messages-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+.message-item {
+  padding: 0.6rem 0.8rem;
+  border-radius: 8px;
+  max-width: 85%;
+}
+.message-item.user {
+  align-self: flex-end;
+  background: #2563eb;
+  color: #fff;
+}
+.message-item.assistant {
+  align-self: flex-start;
+  background: #f1f5f9;
+  color: #1e293b;
+}
+.message-role {
+  font-size: 0.75rem;
+  font-weight: 600;
+  margin-bottom: 0.25rem;
+  opacity: 0.8;
+}
+.message-content {
+  font-size: 0.9rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 .composer-wrap {
   border-top: 1px solid #e5e7eb;

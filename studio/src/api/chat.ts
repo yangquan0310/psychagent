@@ -82,11 +82,10 @@ export interface MessageAttachment {
   created_at: string
 }
 
-/** 发送消息响应（异步 202） */
+/** 发送消息响应（同步 200） */
 export interface SendMessageResponse {
-  message_id: string
-  channel_id: string
-  status: 'accepted'
+  user_message: ChatMessage
+  assistant_message: ChatMessage
 }
 
 // ============================================================

@@ -94,6 +94,7 @@ node_modules/        # 已有，但显式列出以明示
 !.hermes/AGENTS.md
 !.hermes/SOUL.md
 !.hermes/memories/
+!.hermes/config.yaml
 
 # ---- Misc ----
 *.tmp

@@ -24,6 +24,7 @@ import { pool } from '../db.js'
 import type { ChatChannelRow, ChatMessageRow, ProjectRow, AppRow } from '../db.js'
 import { requireUser, getUser } from '../middleware/auth.js'
 import { hermesWebhookClient } from '../services/hermesWebhook.js'
+import { env } from '../env.js'
 
 export const channelsRoute = new Hono()
 
@@ -545,14 +546,14 @@ channelsRoute.post('/:cid/messages', async (c) => {
   }
 
   // 写 user message
-  const msgRes = await pool.query<ChatMessageRow>(
+  const userMsgRes = await pool.query<ChatMessageRow>(
     `INSERT INTO chat_messages (channel_id, role, content, attachments, status)
      VALUES ($1, 'user', $2, '[]'::jsonb, 'ready')
      RETURNING id, channel_id, role, content, attachments, status, created_at`,
     [channelId, content],
   )
 
-  if (msgRes.rowCount !== 1 || !msgRes.rows[0]) {
+  if (userMsgRes.rowCount !== 1 || !userMsgRes.rows[0]) {
     return c.json(
       { error: 'Internal Server Error', message: 'message insert failed' },
       500,
@@ -565,13 +566,23 @@ channelsRoute.post('/:cid/messages', async (c) => {
     [channelId],
   )
 
+  // 调用 Hermes 生成回复（同步调用 OpenAI 兼容端点）
+  const assistantContent = await callHermes(content)
+
+  // 写 assistant message
+  const assistantMsgRes = await pool.query<ChatMessageRow>(
+    `INSERT INTO chat_messages (channel_id, role, content, attachments, status)
+     VALUES ($1, 'assistant', $2, '[]'::jsonb, 'ready')
+     RETURNING id, channel_id, role, content, attachments, status, created_at`,
+    [channelId, assistantContent],
+  )
+
   return c.json(
     {
-      message_id: msgRes.rows[0].id,
-      channel_id: channelId,
-      status: 'accepted',
+      user_message: userMsgRes.rows[0],
+      assistant_message: assistantMsgRes.rows[0],
     },
-    202,
+    200,
   )
 })
 
@@ -612,3 +623,51 @@ channelsRoute.delete('/:cid/messages/:mid', async (c) => {
 
   return c.body(null, 204)
 })
+
+// ============================================================
+// 工具函数：调用 Hermes OpenAI 兼容端点
+// ============================================================
+
+const SYSTEM_PROMPT = `你是 Hermes Agent —— 心理学实验/问卷协作助手。
+你和研究者协同设计心理学实验或问卷。
+回复要简洁、专业、有帮助。`
+
+async function callHermes(userMessage: string): Promise<string> {
+  const baseUrl = env.HERMES_URL || 'http://hermes:8642'
+  const url = `${baseUrl}/v1/chat/completions`
+
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${env.HERMES_API_KEY}`,
+      },
+      body: JSON.stringify({
+        messages: [
+          { role: 'system', content: SYSTEM_PROMPT },
+          { role: 'user', content: userMessage },
+        ],
+        max_tokens: 4096,
+        temperature: 0.7,
+      }),
+      signal: AbortSignal.timeout(120_000),
+    })
+
+    if (!res.ok) {
+      const errorText = await res.text().catch(() => 'unknown error')
+      console.error(`[channels] hermes error ${res.status}: ${errorText}`)
+      return `[Hermes 调用失败] ${res.status}: ${errorText.slice(0, 200)}`
+    }
+
+    const json = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string } }>
+    }
+
+    return json.choices?.[0]?.message?.content || '[Hermes 未返回内容]'
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    console.error(`[channels] hermes call failed: ${msg}`)
+    return `[Hermes 调用失败] ${msg}`
+  }
+}
