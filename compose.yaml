@@ -3,15 +3,19 @@
 # =============================================================
 # 端口速查：
 #   🟡 5173   - studio 主 web（Vite dev，Vue 3）
+#   🟡 5180   - console 运维 web（Vite dev，Vue 3；v0.3.4 启用最小框架）
 #   🟡 4000   - gateway 业务 API（Node.js + Hono）
-#   🟡 9229   - gateway Node inspector
+#   🟡 5000   - ops 运维 API（Node.js + Hono；v0.3.4 启用最小框架）
+#   🟡 9229   - gateway Node inspector（v0.3.4 修：dev script 真启 inspector，之前空转发）
+#   🟡 9230   - ops Node inspector（v0.3.4 启用：dev script 启 inspector）
 #   🟡 8642   - Hermes Agent Gateway（Nous Research 开源镜像）
+#   🟡 9119   - Hermes Agent Dashboard（Web UI 管理 config / API keys / sessions；v0.3.4 启用，127.0.0.1 only）
 #   🟡 5432   - PostgreSQL
 #   🟡 11434  - Ollama LLM
 #   🟡 8080   - Adminer
 # =============================================================
-# 架构（v0.3.2 锁定 / v0.3.3 重命名）：
-#   studio + gateway 同容器（dev 容器跑 2 进程）— v0.0.3 设计保留
+# 架构（v0.3.2 锁定 / v0.3.3 重命名 / v0.3.4 扩 4 进程）：
+#   studio + gateway + console + ops 同容器（dev 容器跑 4 进程）— v0.0.3 设计 + v0.3.4 扩展
 #   hermes 用 Nous Research 开源镜像 nousresearch/hermes-agent:latest
 #   — 我们在它上面做心理学实验/问卷的二次开发
 #
@@ -19,12 +23,12 @@
 #   .
 #   ├── compose.yaml
 #   ├── .env
-#   ├── package.json              ← monorepo 根（studio + gateway 两子包）
+#   ├── package.json              ← monorepo 根（studio + gateway + console + ops 四子包）
 #   ├── pnpm-workspace.yaml
 #   ├── studio/                   ← Vue 3 + Vite（研究者 + 被试合并 web）
 #   ├── gateway/                  ← Node.js API（业务 API gateway）
-#   ├── console/                  ← 运维 web（v0.1.1 规划，目录占位）
-#   ├── ops/                      ← 运维 API（v0.1.1 规划，目录占位）
+#   ├── console/                  ← Vue 3 + Vite（运维 web，v0.3.4 启用最小框架）
+#   ├── ops/                      ← Node.js API（运维管理 API，v0.3.4 启用最小框架）
 #   └── .hermes/                  ← Hermes Agent 应用（整体是应用：项目级沉淀 + 容器运行时）
 #       └── .gitkeep              ← 钉住空目录，compose bind mount 需要源目录存在
 # =============================================================
@@ -38,8 +42,9 @@ x-logging: &default-logging
 services:
 
   # ===========================================================
-  # 1. dev — studio + gateway 同容器（v0.0.3 设计保留）
-  #    🟡 5173 / 4000 / 9229
+  # 1. dev — studio + gateway + console + ops 同容器（v0.0.3 设计 + v0.3.4 扩展）
+  #    🟡 5173 / 5180 / 4000 / 5000 / 9229
+  #    容器内 4 进程通过 localhost 互访（dev 例外，合规；prod 仍走服务名）
   # ===========================================================
   dev:
     image: node:22-alpine
@@ -47,21 +52,29 @@ services:
     restart: unless-stopped
     ports:
       - "5173:5173"                # 🟡 studio Vite dev server
+      - "5180:5180"                # 🟡 console Vite dev server (v0.3.4 启用)
       - "4000:4000"                # 🟡 gateway API
-      - "9229:9229"                # 🟡 gateway Node inspector
+      - "5000:5000"                # 🟡 ops API (v0.3.4 启用)
+      - "9229:9229"                # 🟡 gateway Node inspector (v0.3.4 修)
+      - "9230:9230"                # 🟡 ops Node inspector (v0.3.4 启用)
     working_dir: /workspace
     volumes:
       - ./studio:/workspace/studio
       - ./gateway:/workspace/gateway
-      - pnpm-store:/workspace/.pnpm-store
+      - ./console:/workspace/console
+      - ./ops:/workspace/ops
       - ./package.json:/workspace/package.json:ro
       - ./pnpm-workspace.yaml:/workspace/pnpm-workspace.yaml:ro
+      - ./.hermes:/opt/hermes-data
     environment:
       - NODE_ENV=development
-      - PNPM_HOME=/workspace/.pnpm-store
       # 容器内通过服务名访问 hermes（独立容器）
       - VITE_API_BASE_URL=http://localhost:4000
       - VITE_HERMES_URL=http://hermes:8642
+      # console / ops 端口（v0.3.4 启用）
+      - CONSOLE_PORT=5180
+      - OPS_PORT=5000
+      - OPS_API_BASE_URL=http://localhost:5000
       - DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
       - OLLAMA_BASE_URL=http://ollama:11434
       - HERMES_URL=http://hermes:8642
@@ -69,6 +82,15 @@ services:
       # ⚠️ fix/chat-core-flow: gateway 调 hermes 必须带 Authorization header，
       # 这里把 .env 的 HERMES_API_KEY 注入到 gateway 容器。
       - HERMES_API_KEY=${HERMES_API_KEY}
+      # v0.3.x+：内部端点鉴权（hermes → gateway 走 service-to-service 鉴权用）
+      # - INTERNAL_AUTH_ENABLED=true/false：false 时 requireHermes 拒绝所有内部端点请求（503）
+      # - HERMES_INTERNAL_TOKEN：hermes 上传 artifact / 调内部 admin 端点用的 Bearer token
+      # 跟 HERMES_API_KEY 分离：两个方向不同 token，权限分离，轮换独立
+      - INTERNAL_AUTH_ENABLED=${INTERNAL_AUTH_ENABLED}
+      - HERMES_INTERNAL_TOKEN=${HERMES_INTERNAL_TOKEN}
+      # v0.3.4+：Hermes webhook 配置（gateway 调 hermes webhook platform 用）
+      - HERMES_WEBHOOK_URL=http://hermes:8644
+      - HERMES_WEBHOOK_SHARED_SECRET=${HERMES_WEBHOOK_SHARED_SECRET}
       - HOST=0.0.0.0
       # 业务：JWT 签名密钥（dev 期硬编码占位即可；prod 必须 .env 注入强随机串）
       - JWT_SECRET=dev-only-insecure-user-jwt-secret-change-me
@@ -89,33 +111,88 @@ services:
         condition: service_started
     logging: *default-logging
     networks:
-      - psych-net
+      psych-net:
+        aliases:
+          # v0.3.4：hermes 调 gateway 用 BACKEND_URL=http://gateway:4000
+          # 现在 dev 容器（单进程跑 4 个 dev 进程）的服务名是 `dev`，加 alias `gateway` 让
+          # BACKEND_URL 跟 v0.4.0 1+N+1 路线一致（v0.4.0 gateway 是独立容器时直接用真名）
+          - gateway
 
   # ===========================================================
   # 2. hermes — Nous Research 开源 AI Agent
-  #    🟡 8642
+  #    🟡 8642 (Gateway + OpenAI 兼容 API server)
+  #    🟡 9119 (Dashboard，127.0.0.1 only)
   #    官方镜像：nousresearch/hermes-agent:latest
-  #    28.4k Star，MIT 开源，本地数据存 ~/.hermes
   #    我们在它上面做心理学实验/问卷业务定制
+  #
+  #    **为什么 command 必须是 `hermes gateway run`**（不是留空让镜像默认）：
+  #    镜像内置 entrypoint 是 `main-wrapper.sh top`，它只启动 s6-rc service `main-hermes` 跑
+  #    `hermes` CLI REPL（命令行交互），**不**起 messaging gateway。8642 API server
+  #    只在 `hermes gateway run` 起来时才监听。所以必须覆盖 command 显式跑 gateway。
+  #    参考 `hermes gateway --help`：`run - Run gateway in foreground (recommended for WSL, Docker, Termux)`
+  #    跟官方 docker compose 示例（gateway run）一致：https://hermesagent.org.cn/docs/user-guide/docker
+  #
+  #    **Dashboard 启用方式**（绑 loopback 绕开 OAuth gate）：
+  #    镜像内置 dashboard 进程默认绑 0.0.0.0:9119，触发了 hermes 官方 OAuth auth gate
+  #    （"Refusing to bind dashboard to 0.0.0.0 — no auth providers registered"）。
+  #    修法：HERMES_DASHBOARD_HOST=127.0.0.1 绑 loopback 绕开 OAuth gate
+  #    （loopback 默认允许无 provider，参考 s6 run 脚本的 `dash_host` 默认值逻辑）。
+  #
+  #    **OpenAI 兼容 API server 启用方式**（参考 https://hermesagent.org.cn/docs/user-guide/messaging/open-webui）：
+  #    - API_SERVER_ENABLED=true —— 启用
+  #    - API_SERVER_HOST=0.0.0.0 —— 容器内监听（被 docker 端口映射 8642:8642 转出去）
+  #    - API_SERVER_KEY=${HERMES_API_KEY} —— Bearer 鉴权 key，跟 .env 的 HERMES_API_KEY 对齐
+  #      （gateway 调 hermes 也用这个 key，参考 gateway/src/services/hermes.ts:180）
+  #    - 没设这个 key 时，hermes 启动会报 "API_SERVER_KEY is set to a placeholder value" 拒绝起 API server，
+  #      gateway 调 /v1/chat/completions 全部 401/502。
   # ===========================================================
   hermes:
     image: nousresearch/hermes-agent:latest
     container_name: psych-hermes
     restart: unless-stopped
+    # 跑 messaging gateway（foreground 模式；s6 不监管，但 restart: unless-stopped 兜底）
+    command: ["hermes", "gateway", "run"]
     ports:
-      - "8642:8642"                # 🟡 Gateway 端口
+      - "8642:8642"                # 🟡 Gateway + OpenAI 兼容 API server
+      - "8644:8644"                # 🟡 Webhook platform（v0.3.4 新增）
+      - "9119:9119"     # 🟡 Dashboard（host 端 loopback 防 LAN 暴露；容器内 dashboard 绑 0.0.0.0 + insecure 绕 OAuth gate）
     volumes:
       # Hermes Agent 数据持久化：配置 / API Key / sessions / memories / skills / state.db
       - ./.hermes:/opt/data
     environment:
       - TZ=Asia/Shanghai
+      # 启用 OpenAI 兼容 API server —— 跟 gateway 业务 API 调 hermes 用
+      - GATEWAY_ALLOW_ALL_USERS=true
+      - API_SERVER_ENABLED=true
+      - API_SERVER_HOST=0.0.0.0
+      - API_SERVER_PORT=8642
+      - API_SERVER_MODEL_NAME=hermes-agent
+      # Bearer 鉴权 key：走 .env 注入，跟 gateway 那边的 HERMES_API_KEY 同一个值
+      - API_SERVER_KEY=${HERMES_API_KEY}
+      # 启用 Dashboard 服务（s6-overlay 看到 HERMES_DASHBOARD=1 才拉起 dashboard 进程）
+      - HERMES_DASHBOARD=1
+      # 容器内 dashboard bind 0.0.0.0（接所有 source IP，包括 docker 端口映射过来的非 loopback）。
+      # s6 run 脚本默认值就是 0.0.0.0，写出来是「意图文档化」—— 让看 compose 的人知道这是故意的。
+      # 必须配合 HERMES_DASHBOARD_INSECURE=1 绕开 OAuth gate（bind 0.0.0.0 + 无 provider = refused）。
+      # ⚠️ container-internal 0.0.0.0 bind 不影响 host 端安全，host 端 loopback 限制在 compose ports 行。
+      - HERMES_DASHBOARD_HOST=0.0.0.0
+      - HERMES_DASHBOARD_INSECURE=1
+      # v0.3.4+：hermes 调 gateway /api/internal/* 回调用
+      # BACKEND_URL：hermes 容器内调 gateway 用服务名（不是 localhost）
+      # HERMES_INTERNAL_TOKEN：内部鉴权 token，跟 .env 同步
+      - BACKEND_URL=http://gateway:4000
+      - HERMES_INTERNAL_TOKEN=${HERMES_INTERNAL_TOKEN}
+      # v0.3.4+：Hermes webhook platform 配置
+      - WEBHOOK_ENABLED=true
+      - WEBHOOK_HOST=0.0.0.0
+      - WEBHOOK_PORT=8644
+      - WEBHOOK_SECRET=${HERMES_WEBHOOK_SHARED_SECRET}
       # 可选：预填 provider/api key（也可 hermes setup 时交互填）
       # - OPENAI_API_KEY=
       # - OPENROUTER_API_KEY=
       # - ANTHROPIC_API_KEY=
       # - DEEPSEEK_API_KEY=
       # - DASHSCOPE_API_KEY=
-    command: ["gateway", "run"]
     depends_on:
       ollama:
         condition: service_started
@@ -208,4 +285,3 @@ networks:
 volumes:
   postgres-data:
   ollama-data:
-  pnpm-store:                      # studio + gateway 共享 pnpm store

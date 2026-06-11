@@ -133,7 +133,7 @@ export const useChatStore = defineStore('chat', () => {
     lastError.value = ''
     try {
       const res = await sendChatMessage(projectId, sessionId, content)
-      // 把 user + assistant 消息并入缓存
+      // v0.3.4+：同步 API 返回 user_message + assistant_message
       const existing = messagesBySession.value[sessionId] ?? []
       messagesBySession.value = {
         ...messagesBySession.value,

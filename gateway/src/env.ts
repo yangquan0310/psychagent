@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 环境变量校验 —— 启动时 fast-fail，避免运行期才发现少配
  *
  * 规则（来自 AGENTS.md）：
@@ -43,7 +43,25 @@ export const env = {
   UPLOAD_DIR: optional('UPLOAD_DIR', '/app/uploads'),
   UPLOAD_MAX_BYTES: Number(optional('UPLOAD_MAX_BYTES', String(50 * 1024 * 1024))),
 
-  // CORS 允许的 origin —— 逗号分隔；缺省 dev 期默认值（5173）；prod 必须显式注入
-  // （prod studio 在 nginx:80 → 主机 8080，所以 prod 应注入 http://localhost:8080）
-  CORS_ORIGIN: optional('CORS_ORIGIN', 'http://localhost:5173,http://127.0.0.1:5173'),
+ // CORS 允许的 origin —— 逗号分隔；缺省 dev 期默认值（5173）；prod 必须显式注入
+ // （prod studio 在 nginx:80 → 主机 8080，所以 prod 应注入 http://localhost:8080）
+ CORS_ORIGIN: optional('CORS_ORIGIN', 'http://localhost:5173,http://127.0.0.1:5173'),
+
+ // v0.3.4+：内部端点鉴权（hermes → gateway 走 service-to-service 鉴权用）
+ // INTERNAL_AUTH_ENABLED=false 时 requireHermes 拒绝所有请求（503），强制开
+ // HERMES_INTERNAL_TOKEN 是 hermes 上传 artifact / 调内部 admin 端点用的 Bearer
+ INTERNAL_AUTH_ENABLED: optional('INTERNAL_AUTH_ENABLED', 'true') === 'true',
+ HERMES_INTERNAL_TOKEN: required('HERMES_INTERNAL_TOKEN', 'dev-internal-token-CHANGEME'),
+
+  // v0.3.4：chat 异步化 —— pending assistant message 多久没变就当超时
+  // PR3 当前先 GET /messages/:mid 轮询时检查 created_at，超时返回 status='error' 视图层感知
+  // PR4 才会真正改 DB status='error'；本 env 提前定好契约
+  // 默认 5 分钟 = 300_000 ms
+  CHAT_PENDING_TIMEOUT_MS: Number(optional('CHAT_PENDING_TIMEOUT_MS', '300000')),
+
+  // v0.3.4+：Hermes webhook platform 配置
+  // HERMES_WEBHOOK_URL：Hermes webhook 平台地址（容器内 http://hermes:8644）
+  // HERMES_WEBHOOK_SHARED_SECRET：全局 HMAC 密钥（dev 默认值仅供开发）
+  HERMES_WEBHOOK_URL: optional('HERMES_WEBHOOK_URL', 'http://hermes:8644'),
+  HERMES_WEBHOOK_SHARED_SECRET: required('HERMES_WEBHOOK_SHARED_SECRET', 'dev-webhook-shared-secret-CHANGEME'),
 }

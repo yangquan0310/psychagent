@@ -30,7 +30,8 @@
 |-----------|---------|--------|
 | "做个量表/PHQ/GAD" | `templates/01` 或 `projects/01` | `QUESTIONS` 数组 |
 | "多页问卷 + 人口学" | `templates/02` | `survey_json.pages` |
-| "Stroop / 颜色判断 / RT" | `templates/03` 或 `projects/02` | `stimuli` 数组 + `choices` |
+| "Stroop / 颜色判断 / RT" | `templates/03-stroop-rt.html` 或 `projects/02` | `stimuli` 数组 + `choices`(⚠️ 老 `templates/03-rt-experiment-template.html` 用 timelineVariable 写法,jsPsych 8.2.3 实测 undefined) |
+| **"纯颜色命名 / 颜色辨别"** | `templates/04-color-naming-rt.html` | `colorMeta` 改键位/颜色表(实测 0 console error) |
 | "问卷要分支" | `templates/04` | `survey_function` |
 | "MTT / 视觉追踪" | `projects/04` | 改 `N_OBJECTS` / `nTargets` |
 | "记忆实验 / 再认 / d'" | `projects/05` | 改 `STIMULUS_POOL` 数量 |

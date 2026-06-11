@@ -9,9 +9,10 @@
 
 ## 关于本项目
 
-心理学实验 / 问卷 AI Agent 平台。**两个 web app**：
+心理学实验 / 问卷 AI Agent 平台。**两个 web app + 一个运维 API**：
 - **studio**（Vue 3）—— 给被试 / 研究者用，主要调 Hermes Agent 完成各种任务
-- **console**（Vue 3，v0.1.1 规划）—— 给运维管理员用，直接读 DB + 调管理 API
+- **console**（Vue 3，v0.3.4 启用最小框架）—— 给运维管理员用，直接读 DB + 调管理 API；业务路由后续补
+- **ops**（Node.js，v0.3.4 启用最小框架）—— 运维管理 API，跟 gateway 平级但**不**调 hermes；直连 postgres；业务路由后续补
 
 后端 Node.js + **[Hermes Agent](https://github.com/NousResearch/hermes-agent)（Nous Research 开源镜像）** + PostgreSQL + Ollama 本地 LLM。`.hermes/` 是开发应用，用来沉淀工作流（项目级 skills / 人格 / 行为规范）。
 
@@ -140,7 +141,7 @@
 | **应用 · ollama** | 模型权重（GB） | docker 命名卷 `ollama-models` | ❌ | **不备份**（公开可重 pull） |
 | **应用 · pnpm cache** | pnpm store | docker 命名卷 `pnpm-store` | ❌ | **不备份**（可重建） |
 | **应用 · postgres 进程** | postgres 二进制 | 容器镜像 | ✅（通过镜像） | 镜像版本管理 |
-| **数据 · 业务元数据** | users / projects / apps / app_versions / chat_sessions / chat_messages | postgres 命名卷 `postgres-data` | ❌ | 定期 `pg_dump` 加密异地 |
+| **数据 · 业务元数据** | users / projects / apps / app_versions / chat_channels / chat_sessions / chat_messages / message_attachments | postgres 命名卷 `postgres-data` | ❌ | 定期 `pg_dump` 加密异地 |
 | **数据 · 被试作答** | runs / run_events / run_data | postgres 命名卷 `postgres-data` | ❌ | 同上（**AGENTS.md 红线**） |
 | **数据 · 业务文件** | materials（图片/音频/视频/JSON）→ `materials.data BYTEA` | postgres 命名卷 `postgres-data` | ❌ | 同上 |
 | **数据 · AI 产物** | app_versions.program_html / manifest | postgres 命名卷 `postgres-data` | ❌ | 同上 |
@@ -264,17 +265,17 @@
 
 | 目录 / 文件       | 内容                                  | 谁负责改动       |
 | ----------------- | ------------------------------------- | ---------------- |
-| `compose.yaml`    | Docker Compose 服务编排（dev：dev 容器跑 studio + gateway，hermes 走开源镜像独立容器） | 所有人（PR 必填）|
+| `compose.yaml`    | Docker Compose 服务编排（dev：dev 容器跑 studio + gateway + console + ops，hermes 走开源镜像独立容器） | 所有人（PR 必填）|
 | `compose.prod.yaml` | 生产环境独立编排（各服务独立容器） | 全栈 / 运维 |
 | `.env`            | 环境变量（DB 凭据等）                 | 所有人（不进库） |
 | `package.json`    | monorepo 根 —— dev 容器从这里启动 concurrently | 所有人 |
-| `pnpm-workspace.yaml` | pnpm workspace 配置，串 studio + gateway | 所有人 |
+| `pnpm-workspace.yaml` | pnpm workspace 配置，串 studio + gateway + console + ops | 所有人 |
 | `README.md`       | 项目介绍、架构、命令、端口            | 所有人           |
 | `AGENTS.md`       | 本文件 —— 规则文档                    | 所有人           |
 | `studio/`          | **用户** web app（被试 / 研究者用，Vue 3）—— 主要调 Hermes Agent 完成任务 | 前端 / 全栈 |
 | `gateway/`         | **用户**业务 API —— 调 Hermes + 落库到 postgres | 后端 / 全栈 |
-| `console/`         | **运维管理员** web app（v0.1.1 规划，Vue 3）—— 读 DB + 调管理 API | 前端 / 全栈 |
-| `ops/`             | **运维管理** API（v0.1.1 规划，Node.js）—— 直连 postgres 提供 CRUD / 配置 / 监控 | 后端 / 运维 |
+| `console/`         | **运维管理员** web app（v0.3.4 启用最小框架，Vue 3）—— 读 DB + 调管理 API；业务路由后续补 | 前端 / 全栈 |
+| `ops/`             | **运维管理** API（v0.3.4 启用最小框架，Node.js）—— 直连 postgres 提供 CRUD / 配置 / 监控；业务路由后续补 | 后端 / 运维 |
 | `.hermes/`         | Hermes Agent 运行时数据 + 项目级沉淀（git 白名单见下文，容器数据走 bind mount 到 `/opt/data`） | 全栈 |
 | `db/`              | SQL 初始化脚本、迁移                              | 后端             |
 | `docs/`            | 设计文档、CHANGELOG、协议、备份策略、部署文档     | 研究者 / 全员    |
@@ -304,13 +305,137 @@ dev 走 `compose.yaml`，prod 走 `compose.prod.yaml`。Hermes Agent **不构建
 | 镜像         | 官方基础镜像             | 自己 Dockerfile build          |
 | 源码         | bind mount               | bake-in 镜像                   |
 | 进程用户     | root                     | non-root (`1001:1001`)        |
-| node 容器数  | **1 个**（dev 容器跑 3 个 dev 进程，共享 pnpm store） | **3 个**独立容器（隔离部署） |
+| node 容器数  | **1 个**（dev 容器跑 4 个 dev 进程，共享 pnpm store） | **3 个**独立容器（隔离部署） |
 | 进程间互访   | `http://localhost:<port>` | 服务名 `http://gateway:4000` |
 | 调试端口     | 全开（9229/9230）        | 全关                          |
 | 端口暴露     | 全开                     | 仅 studio 8080                |
 | adminer      | 有                       | 无                            |
 | restart      | `unless-stopped`         | `always`                      |
 | `NODE_ENV`   | `development`            | `production`                  |
+
+---
+
+## v0.3.4 Channel 架构重构
+
+> **目标版本**：v0.3.4
+> **核心变更**：把 "chat session" 概念升级为 Hermes 的 "channel + webhook"
+> **新增端口**：`8644`（Hermes webhook platform）
+> **分支**：`feature/v0.3.4-channel-impl`
+
+### 数据模型
+
+- **新增 `chat_channels` 表**：存储 channel 元数据（project_id, app_id, owner_id, hermes_webhook_name, status）
+- **`chat_messages.session_id` 重命名为 `channel_id`**：跟新表对齐
+- **保留 `chat_sessions` 表**：只读兼容，不写新数据
+
+### API 变更
+
+**Channel CRUD（新）：**
+- `GET /api/projects/:pid/channels` — 列 channels
+- `POST /api/projects/:pid/channels` — 创建 channel（调 hermes webhook subscribe）
+- `GET /api/projects/:pid/channels/:cid` — 单个 channel
+- `PATCH /api/projects/:pid/channels/:cid` — 更新 channel（title / status）
+- `DELETE /api/projects/:pid/channels/:cid` — 删除 channel（unsubscribe hermes + CASCADE）
+
+**Message（新）：**
+- `GET /api/channels/:cid/messages` — 列消息
+- `POST /api/channels/:cid/messages` — 发送消息（异步 202）
+- `DELETE /api/channels/:cid/messages/:mid` — 删除消息
+- `GET /api/channels/:cid/messages?stream=true` — SSE 实时推送
+
+**Internal（新）：**
+- `POST /api/internal/hermes/callback` — Hermes webhook 回调（HMAC 验签）
+- `GET /api/internal/hermes/health` — Hermes 健康检查
+- `GET /api/internal/hermes/webhook-info/:name` — 调试：查 webhook 状态
+
+**兼容层（v0.3.x 旧 API）：**
+- `POST /api/projects/:id/chat/sessions` → 410 Gone
+- `POST /api/projects/:id/chat/sessions/:sid/messages` → 410 Gone
+
+### 环境变量
+
+| 变量 | 用途 | 默认值 |
+|---|---|---|
+| HERMES_WEBHOOK_URL | Hermes webhook 平台地址 | http://hermes:8644 |
+| HERMES_WEBHOOK_SHARED_SECRET | HMAC 共享密钥 | dev-webhook-shared-secret-CHANGEME |
+
+### 安全约束
+
+- HMAC 验签：所有 Hermes callback 必须带 `X-Hub-Signature-256`
+- Per-channel 密钥：每个 channel 独立 HMAC 密钥（隔离泄露范围）
+- 不绕过 Hermes：所有 LLM 调用必须经 Hermes Agent Gateway
+
+---
+
+## v0.3.4 框架（console + ops 启用最小骨架 + hermes dashboard 端口占位）
+
+> **目标版本**：v0.3.4（在 v0.3.3 改名基础上把 console/ops 脚手架起好，业务路由留给后续版本）
+> **dev 容器进程数**：2 → **4**（studio / gateway / console / ops）
+> **新增端口**：`5180`（console Vite dev） / `5000`（ops Hono） / `9119`（hermes Dashboard Web UI，127.0.0.1 only）
+> **路线**：v0.1.1 规划 → v0.3.4 启用最小骨架，业务路由（用户管理 / 审计日志 / 数据备份 / 系统监控等）后续补
+
+### 现在（v0.3.4）做了哪些
+
+- **`console/`** 最小 Vue 3 + Vite 脚手架：单页占位（`App.vue` 显示项目信息 + 后续规划），Vite dev server 5180
+- **`ops/`** 最小 Node.js + Hono 脚手架：`GET /` 元信息 + `GET /health`，listen 5000 + Node inspector 9230
+- **`gateway/`** dev script 修：`NODE_OPTIONS=--inspect=0.0.0.0:9229 tsx watch ...`（v0.3.0+ 一直在 compose ports 配 9229:9229 但 dev script **没**真启 inspector，端口空转发。v0.3.4 修）
+- **`pnpm-workspace.yaml`**：packages 列表加 console + ops（之前是 placeholder）
+- **根 `package.json`**：`dev` 脚本从 concurrently 2 进程扩到 4 进程（studio/gateway/console/ops）
+- **`compose.yaml`**：
+  - dev 服务加 `5180` / `5000` / `9230` 端口 + `./console` / `./ops` bind mount + 对应 env
+  - hermes 服务加 `127.0.0.1:9119:9119` Dashboard 端口 + `HERMES_DASHBOARD=1` env（启用 s6-overlay dashboard 服务）
+- **端口约定**：
+  - console 用 `5180`（5174 是 v0.1.1 当时规划但没真用，v0.3.4 改 5180 跟 Vite 默认副端口对齐）
+  - hermes dashboard 绑 `127.0.0.1:9119` —— Nous Research 官方安全建议（dashboard 存 API key，**不**对外暴露；要 LAN 访问需 SSH 隧道 / 反代加 auth）
+  - gateway inspector 9229 / ops inspector 9230（v0.3.4 修：之前 9229 是空转发，v0.3.4 起 gateway + ops 的 dev script 真启 inspector）
+
+### 后续（业务路由，留 v0.1.1 业务化阶段）
+
+- console 路由：项目总览 / 用户管理 / 审计日志 / 数据备份 / 系统监控
+- ops API：`/api/admin/users` `/api/admin/projects` `/api/admin/audit-log` `/api/admin/backup` `/api/admin/system-status`
+- admin 鉴权（区别于 gateway 的 user JWT）
+- v0.4.0 1+N+1 路线：v0.3.4 起的 4 进程在 dev 阶段保留，到 v0.4.0 容器化时直接进应用容器
+
+### 跟 v0.4.0 远景的关系
+
+- v0.3.4 不是 1+N+1 容器化（仍是 dev 单容器跑 4 进程）
+- v0.3.4 是 v0.4.0 路线上的**前置** —— 业务路由在 v0.3.4 起的代码里实现，v0.4.0 时只搬容器，代码不动
+- compose 服务名 `console` / `ops` 在 v0.4.0 仍是稳定标识（dev 阶段 `localhost:<port>`，prod 阶段 `http://console:5180` / `http://ops:5000`）
+
+---
+
+## 远景架构（v0.4.0）
+
+> **目标版本**：v0.4.0（不是 4.0）
+> **核心架构**：**1 + N + 1 容器 compose**
+> - **1** = 应用容器（所有 web app 合并到一个容器内多进程）
+> - **N** = 依赖容器（hermes / ollama / adminer / 其他第三方）
+> - **1** = 数据容器（postgres）
+> - **网络**：所有跨容器数据交换**只走内部网络**（docker compose network），
+>   宿主机**只暴露应用容器的 1 个入口端口**（默认 5173）
+
+### 应用容器内部结构
+
+```
+app 容器（v0.4.0）
+├── nginx（统一入口，路由分发）
+│   ├── /          → studio (Vite 构建产物)
+│   ├── /admin/*   → console
+│   ├── /api/*     → gateway:4000
+│   └── /ops/*     → ops:5000
+├── studio / console / gateway / ops（4 个进程，s6-overlay 编排）
+└── nginx 反代 + s6 自动重启
+```
+
+### 现在（v0.3.x）就要遵守的约束
+
+- ✅ 应用代码**不写死** `localhost` vs `<服务名>` 差异 —— 走环境变量
+- ✅ 多 app 间互访走**配置模块**（`RUNTIME.gateway`），不直接拼 URL
+- ✅ compose 服务名**保持稳定**（v0.4.0 合并时服务名映射会简化）
+- ❌ 不假设"4 个 web 容器永远分开"
+- ❌ 不在代码里新增跨容器端口假设
+
+完整路线图见 [`docs/refactor/v0.4.0-1+N+1-architecture.md`](./docs/refactor/v0.4.0-1+N+1-architecture.md)。
 
 ---
 

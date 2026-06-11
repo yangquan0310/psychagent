@@ -1,4 +1,4 @@
-﻿// 心理学实验前端 — Runtime API 封装（v0.3.0+）
+// 心理学实验前端 — Runtime API 封装（v0.3.0+）
 //
 // 覆盖后端契约：
 // - POST /api/auth/register
@@ -163,6 +163,12 @@ export function me(): Promise<{ user: UserPublic }> {
 }
 
 //—— Runs API ——
+
+export function listRuns(projectId: string): Promise<{ runs: Run[] }> {
+  return authedFetch<{ runs: Run[] }>(
+    `/api/projects/${encodeURIComponent(projectId)}/runs`,
+  )
+}
 
 export function createRun(projectId: string, appVersionId: string): Promise<{ run: Run }> {
   return authedFetch<{ run: Run }>(

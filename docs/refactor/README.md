@@ -57,6 +57,7 @@ docs/refactor/v<semver>-<short-kebab>.md
 | 文件 | 版本 | 状态 | 起始日 | 规模 |
 |---|---|---|---|---|
 | [`v0.3.3-app-rename.md`](./v0.3.3-app-rename.md) | v0.3.3 | ⏸ 待启动 | 2026-06-10 | 局部（重命名） |
+| [`v0.3.4-chat-channel.md`](./v0.3.4-chat-channel.md) | v0.3.4 | ⏸ 待启动 | 2026-06-11 | 全面（gateway ↔ Hermes 协议重构） |
 | [`v0.4.0-1+N+1-architecture.md`](./v0.4.0-1+N+1-architecture.md) | v0.4.0 | 🟡 远景规划 | 2026-06-10 | 全面（架构演进） |
 
 > v0.4.0 严格说不是 refactor（是架构演进），但目前 `refactor/` 是最贴近的目录。
