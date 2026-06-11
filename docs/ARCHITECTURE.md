@@ -41,7 +41,7 @@
 
 **应用项目级沉淀**（走项目根 bind mount，**白名单进 git**）：
 
-- `.hermes/skills/psych-experiment*/` —— 项目级 skill
+- `.hermes/skills/psychology-experiments/` —— 项目级 skill
 - `.hermes/AGENTS.md` / `.hermes/SOUL.md` / `.hermes/memories/` —— 项目级规则
 
 **其他 `.hermes/*` 容器运行时**（state.db / sessions / crons / .cache / ...）—— **git ignore**，**不**备份（容器重建即可）。
@@ -203,8 +203,10 @@ services:
 | `materials` | 素材 | id, project_id, kind, name, content_type, **data BYTEA**, size_bytes, meta |
 | `apps` | 实验小程序 | id, project_id, name, current_version_id, status |
 | `app_versions` | app 版本 | id, app_id, version, **program_html TEXT**, **program_hash**, **program_size_bytes**, **program_assets JSONB**, manifest, source_chat_id, **program_js** (nullable 兼容老数据) |
-| `chat_sessions` | 对话会话 | id, project_id, app_id |
-| `chat_messages` | 对话消息 | id, session_id, role, content, attachments |
+| `chat_sessions` | 对话会话（v0.3.x 旧表，只读兼容） | id, project_id, app_id |
+| `chat_channels` | channel（v0.3.4+） | id, project_id, app_id, owner_id, hermes_webhook_name, status |
+| `chat_messages` | 对话消息 | id, **channel_id**, role, content, attachments, status |
+| `message_attachments` | 消息附件（v0.3.4+） | id, message_id, material_id, name, kind |
 | `runs` | 一次运行 | id, project_id, app_version_id, participant_user_id, status |
 | `run_events` | 运行事件流 | id, run_id, ts, seq, kind, payload |
 | `run_data` | 运行 key-value | id, run_id, key, value, meta |

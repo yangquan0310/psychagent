@@ -6,31 +6,33 @@
 ## 架构
 
 ```
-                      互联网
-                         │
+                       互联网
+                          │
+                          ▼
+              ┌─────────────────────────┐
+              │   studio (nginx:80)     │  ← 唯一对外暴露
+              │  Vue 3 静态文件 + API 反代
+              └──────────┬──────────────┘
+                         │ /api/ → gateway:4000
                          ▼
-             ┌─────────────────────────┐
-             │   studio (nginx:80)     │  ← 唯一对外暴露
-             │  Vue 3 静态文件 + API 反代
-             └──────────┬──────────────┘
-                        │ /api/ → gateway:4000
-                        ▼
-             ┌─────────────────────────┐
-             │  gateway (Node.js)      │  ← 内部网络
-             │  REST API
-             └─────┬───────────────┬───┘
-                   │               │
-                   ▼               ▼
-         ┌──────────────┐   ┌──────────────┐
-         │  hermes      │   │  postgres    │
-         │  Agent       │   │  (16-alpine) │
-         └──────┬───────┘   └──────────────┘
-                │
-                ▼
-         ┌──────────────┐
-         │  ollama      │
-         │  LLM         │
-         └──────────────┘
+              ┌─────────────────────────┐
+              │  gateway (Node.js)      │  ← 内部网络
+              │  REST API
+              └─────┬───────────────┬───┘
+                    │               │
+                    ▼               ▼
+          ┌──────────────┐   ┌──────────────┐
+          │  hermes      │   │  postgres    │
+          │  Agent       │   │  (16-alpine) │
+          │  :8642       │   └──────────────┘
+          │  :8644       │
+          └──────┬───────┘
+                 │
+                 ▼
+          ┌──────────────┐
+          │  ollama      │
+          │  LLM         │
+          └──────────────┘
 ```
 
 **所有服务通过 `psych-net` 内部网络互访**。只有 `studio` 暴露端口到主机。
@@ -53,7 +55,7 @@ cp .env.example .env  # 然后编辑填实际值
 # ⚠️  生产 .env 用强密码，git 里只有 .env.example
 
 # 2. 启动所有服务（TAG 注入镜像版本）
-TAG=v0.1.0 docker compose -f compose.prod.yaml up -d
+TAG=v0.3.4 docker compose -f compose.prod.yaml up -d
 
 # 3. 看日志
 docker compose -f compose.prod.yaml logs -f
@@ -67,16 +69,16 @@ curl http://localhost:8080/api/health  # 通过前端 nginx 反代
 
 ```bash
 # 打新版本：递增 TAG，重新构建 + 重启
-TAG=v0.2.0 docker compose -f compose.prod.yaml build
-TAG=v0.2.0 docker compose -f compose.prod.yaml up -d
+TAG=v0.3.5 docker compose -f compose.prod.yaml build
+TAG=v0.3.5 docker compose -f compose.prod.yaml up -d
 
 # 优雅滚动（先 gateway/hermes，再 studio）
-TAG=v0.2.0 docker compose -f compose.prod.yaml up -d --no-deps gateway
-TAG=v0.2.0 docker compose -f compose.prod.yaml up -d --no-deps hermes
-TAG=v0.2.0 docker compose -f compose.prod.yaml up -d --no-deps studio
+TAG=v0.3.5 docker compose -f compose.prod.yaml up -d --no-deps gateway
+TAG=v0.3.5 docker compose -f compose.prod.yaml up -d --no-deps hermes
+TAG=v0.3.5 docker compose -f compose.prod.yaml up -d --no-deps studio
 
 # 回滚：把 TAG 换回上一个 tag，重新 up
-TAG=v0.1.0 docker compose -f compose.prod.yaml up -d
+TAG=v0.3.4 docker compose -f compose.prod.yaml up -d
 ```
 
 ## 数据持久化
@@ -100,23 +102,23 @@ TAG=v0.1.0 docker compose -f compose.prod.yaml up -d
 
 ```bash
 # 1. 拉新代码
-git fetch && git checkout v0.2.0
+git fetch && git checkout v0.3.5
 
 # 2. 构建新镜像（保留旧 tag，便于回滚）
-TAG=v0.2.0 docker compose -f compose.prod.yaml build
+TAG=v0.3.5 docker compose -f compose.prod.yaml build
 
 # 3. 滚动重启（按依赖顺序）
-TAG=v0.2.0 docker compose -f compose.prod.yaml up -d --no-deps postgres
-TAG=v0.2.0 docker compose -f compose.prod.yaml up -d --no-deps hermes
-TAG=v0.2.0 docker compose -f compose.prod.yaml up -d --no-deps gateway
-TAG=v0.2.0 docker compose -f compose.prod.yaml up -d studio
+TAG=v0.3.5 docker compose -f compose.prod.yaml up -d --no-deps postgres
+TAG=v0.3.5 docker compose -f compose.prod.yaml up -d --no-deps hermes
+TAG=v0.3.5 docker compose -f compose.prod.yaml up -d --no-deps gateway
+TAG=v0.3.5 docker compose -f compose.prod.yaml up -d studio
 
 # 4. 验证
 curl http://localhost:8080/health
 docker compose -f compose.prod.yaml ps
 
 # 5. 失败？回滚
-TAG=v0.1.0 docker compose -f compose.prod.yaml up -d
+TAG=v0.3.4 docker compose -f compose.prod.yaml up -d
 ```
 
 ## 与 dev 的对比
@@ -145,7 +147,7 @@ TAG=v0.1.0 docker compose -f compose.prod.yaml up -d
 - [ ] 日志收集器配好
 - [ ] CI 能自动 build + 推镜像（可选，先手动也行）
 
-## 已知限制（v0.0.1 阶段）
+## 已知限制
 
 - 没有 CI 自动 build / push 镜像
 - 没有镜像 registry 配置（GHCR / 阿里云 ACR 等）
