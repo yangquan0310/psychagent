@@ -590,12 +590,25 @@ channelsRoute.post('/:cid/messages', async (c) => {
   // 调用 Hermes 生成回复（同步调用 OpenAI 兼容端点）
   const assistantContent = await callHermes(content, app_id || undefined)
 
+  // 自动上传：查找工作目录中的 HTML 文件
+  let uploadedArtifactId: string | null = null
+  if (app_id) {
+    uploadedArtifactId = await findAndUploadHtml(app_id)
+  }
+
+  // 构建响应内容
+  let responseContent = assistantContent
+  if (uploadedArtifactId) {
+    responseContent += `\n\n[实验程序已自动上传，artifact_id: ${uploadedArtifactId}]`
+  }
+
   // 写 assistant message
+  const attachments = uploadedArtifactId ? { artifact_id: uploadedArtifactId } : {}
   const assistantMsgRes = await pool.query<ChatMessageRow>(
     `INSERT INTO chat_messages (channel_id, role, content, attachments, status)
-     VALUES ($1, 'assistant', $2, '[]'::jsonb, 'ready')
+     VALUES ($1, 'assistant', $2, $3, 'ready')
      RETURNING id, channel_id, role, content, attachments, status, created_at`,
-    [channelId, assistantContent],
+    [channelId, responseContent, JSON.stringify(attachments)],
   )
 
   return c.json(
@@ -664,16 +677,39 @@ const SYSTEM_PROMPT = `你是 Hermes Agent —— 心理学实验/问卷协作�
 
 1. 理解用户需求（实验类型、变量、刺激）
 2. 选择合适的模板或从头创建
-3. **生成完整的 HTML 文件**
-4. **上传到 gateway**（系统提示中会提供 app_id 和上传命令）
-5. 告诉用户上传结果
+3. **必须在回复中包含完整的 HTML 代码**（用 \`\`\`html 代码块包裹）
+4. Gateway 会自动检测并上传 HTML 到平台
 
-## 回复格式
+## 回复格式（必须遵守）
 
-创建实验时，你的回复应该包含：
-1. 实验设计说明（简短）
-2. 上传结果（artifact_id 或失败原因）
-3. 运行方式说明
+创建实验时，你的回复必须包含：
+
+\`\`\`
+实验设计说明（简短）
+
+\`\`\`html
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="https://unpkg.com/jspsych@8.2.3/css/jspsych.css">
+  <script src="https://unpkg.com/jspsych@8.2.3"></script>
+  <script src="https://unpkg.com/@jspsych/plugin-html-keyboard-response@2.1.0"></script>
+</head>
+<body>
+  <div id="jspsych-target"></div>
+  <script>
+    const jsPsych = initJsPsych({ display_element: 'jspsych-target' });
+    // ... 实验代码
+    jsPsych.run(timeline);
+  </script>
+</body>
+</html>
+\`\`\`
+
+运行方式说明
+
+**重要：HTML 代码必须包含在 \`\`\`html 代码块中，Gateway 会自动上传！**
 
 回复要简洁、专业、有帮助。`
 
@@ -683,7 +719,7 @@ async function callHermes(userMessage: string, appId?: string): Promise<string> 
 
   // 如果有 app_id，添加到系统提示中
   const systemPrompt = appId
-    ? `${SYSTEM_PROMPT}\n\n当前 app_id: ${appId}\n上传命令：curl -X POST http://gateway:4000/api/artifact-upload -H "Authorization: Bearer ${env.HERMES_INTERNAL_TOKEN}" -F "file=@/opt/data/workspace/<project>/program.html" -F "app_id=${appId}" -F "manifest={\"materials_used\":[],\"entry_point\":\"main\",\"estimated_duration_sec\":120}"`
+    ? `${SYSTEM_PROMPT}\n\n当前 app_id: ${appId}\n\n## 上传命令\n生成 HTML 后，执行以下命令上传：\ncurl -X POST http://gateway:4000/api/artifact-upload -H "Authorization: Bearer ${env.HERMES_INTERNAL_TOKEN}" -F "file=@/opt/data/workspace/<project>/program.html" -F "app_id=${appId}" -F "manifest={\\"materials_used\\":[],\\"entry_point\\":\\"main\\",\\"estimated_duration_sec\\":120}"`
     : SYSTEM_PROMPT
 
   try {
@@ -719,5 +755,85 @@ async function callHermes(userMessage: string, appId?: string): Promise<string> 
     const msg = err instanceof Error ? err.message : String(err)
     console.error(`[channels] hermes call failed: ${msg}`)
      return `[Hermes 调用失败] ${msg}`
+  }
+}
+
+// ============================================================
+// 工具函数：查找并上传工作目录中的 HTML 文件
+// ============================================================
+
+async function findAndUploadHtml(appId: string): Promise<string | null> {
+  try {
+    const { readdir, readFile } = await import('node:fs/promises')
+    const { join } = await import('node:path')
+
+    // 查找工作目录中的 HTML 文件
+    const workspaceDir = '/opt/data/workspace'
+    const dirs = await readdir(workspaceDir, { withFileTypes: true })
+
+    for (const dir of dirs) {
+      if (!dir.isDirectory()) continue
+
+      const dirPath = join(workspaceDir, dir.name)
+      const files = await readdir(dirPath)
+
+      // 查找 HTML 文件
+      const htmlFile = files.find(f => f.endsWith('.html'))
+      if (htmlFile) {
+        const htmlPath = join(dirPath, htmlFile)
+        const htmlContent = await readFile(htmlPath, 'utf-8')
+
+        // 检查是否是有效的 HTML
+        if (htmlContent.includes('<!DOCTYPE html') || htmlContent.includes('<html')) {
+          console.log(`[channels] found HTML file: ${htmlPath}`)
+          return await autoUploadHtml(htmlContent, appId)
+        }
+      }
+    }
+
+    return null
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    console.error(`[channels] findAndUploadHtml error: ${msg}`)
+    return null
+  }
+}
+
+// ============================================================
+// 工具函数：自动上传 HTML 到 gateway
+// ============================================================
+
+async function autoUploadHtml(htmlContent: string, appId: string): Promise<string | null> {
+  try {
+    // 调用 artifact-upload 端点
+    const formData = new FormData()
+    formData.append('file', new Blob([htmlContent], { type: 'text/html' }), 'program.html')
+    formData.append('app_id', appId)
+    formData.append('manifest', JSON.stringify({
+      materials_used: [],
+      entry_point: 'main',
+      estimated_duration_sec: 120,
+    }))
+
+    const res = await fetch('http://gateway:4000/api/artifact-upload', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${env.HERMES_INTERNAL_TOKEN}`,
+      },
+      body: formData,
+    })
+
+    if (!res.ok) {
+      console.error(`[channels] auto upload failed: ${res.status}`)
+      return null
+    }
+
+    const result = await res.json() as { artifact_id?: string }
+    console.log(`[channels] auto upload success: ${result.artifact_id}`)
+    return result.artifact_id || null
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    console.error(`[channels] auto upload error: ${msg}`)
+    return null
   }
 }
