@@ -159,6 +159,10 @@ function messageListUrl(projectId: string, channelId: string): string {
   return `/api/projects/${encodeURIComponent(projectId)}/channels/${encodeURIComponent(channelId)}/messages`
 }
 
+function messageStreamUrl(projectId: string, channelId: string): string {
+  return `/api/projects/${encodeURIComponent(projectId)}/channels/${encodeURIComponent(channelId)}/messages/stream`
+}
+
 function messageUrl(projectId: string, channelId: string, messageId: string): string {
   return `/api/projects/${encodeURIComponent(projectId)}/channels/${encodeURIComponent(channelId)}/messages/${encodeURIComponent(messageId)}`
 }
@@ -201,6 +205,64 @@ export function sendMessage(
     method: 'POST',
     body: { content },
   })
+}
+
+/**
+ * 流式发送消息（SSE）
+ *
+ * 返回 EventSource 连接，实时接收 Hermes 的响应内容。
+ * 
+ * 用法：
+ * ```ts
+ * const { eventSource, close } = sendStreamMessage(projectId, channelId, content)
+ * 
+ * eventSource.addEventListener('message', (e) => {
+ *   const data = JSON.parse(e.data)
+ *   switch (data.type) {
+ *     case 'content':
+ *       // 流式内容
+ *       break
+ *     case 'done':
+ *       // 完成
+ *       break
+ *     case 'error':
+ *       // 错误
+ *       break
+ *   }
+ * })
+ * 
+ * // 关闭连接
+ * close()
+ * ```
+ */
+export function sendStreamMessage(
+  projectId: string,
+  channelId: string,
+  content: string,
+): { eventSource: EventSource; close: () => void } {
+  const token = getToken()
+  const baseUrl = import.meta.env.VITE_API_BASE_URL || ''
+  const url = `${baseUrl}${messageStreamUrl(projectId, channelId)}${token ? `?token=${token}` : ''}`
+
+  // 使用 fetch 发送 POST 请求，然后创建 EventSource 接收 SSE
+  const eventSource = new EventSource(url)
+
+  // 发送 POST 请求
+  fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': token ? `Bearer ${token}` : '',
+    },
+    body: JSON.stringify({ content }),
+  }).catch((err) => {
+    console.error('[SSE] POST request failed:', err)
+  })
+
+  return {
+    eventSource,
+    close: () => eventSource.close(),
+  }
 }
 
 /**

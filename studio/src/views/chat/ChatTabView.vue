@@ -5,14 +5,14 @@
  * 布局：左侧 channel 列表（ChannelList，可折叠）+ 中间消息流（MessageStream）+ 右侧 preview / code 双面板
  */
 
-import { computed, ref } from 'vue'
+import { computed, ref, reactive } from 'vue'
 import { useRoute } from 'vue-router'
 
 import ChannelList from '@/components/chat/ChannelList.vue'
 import ArtifactPreview from '@/components/chat/ArtifactPreview.vue'
 import ProgramCodePanel from '@/views/chat/ProgramCodePanel.vue'
 import ProgramPreview from '@/views/chat/ProgramPreview.vue'
-import { sendMessage, listMessages } from '@/api/chat'
+import { listMessages, sendStreamMessage } from '@/api/chat'
 import type { ChatMessage } from '@/api/chat'
 
 const route = useRoute()
@@ -40,6 +40,68 @@ const CONTENT_MAX = 16_000
 const canSend = computed<boolean>(
   () => !sending.value && inputText.value.trim().length > 0 && inputText.value.length <= CONTENT_MAX,
 )
+
+// 工具折叠状态
+const toolCollapseState = reactive<Record<string, boolean>>({})
+
+function isToolCollapsed(key: string): boolean {
+  return toolCollapseState[key] ?? true  // 默认折叠
+}
+
+function toggleToolCollapse(key: string): void {
+  toolCollapseState[key] = !toolCollapseState[key]
+}
+
+// 解析消息内容，分离文本和工具调用
+interface MessagePart {
+  type: 'text' | 'tool'
+  content: string
+  label?: string
+}
+
+function parseMessageContent(content: string): MessagePart[] {
+  if (!content) return [{ type: 'text', content: '' }]
+  
+  const parts: MessagePart[] = []
+  // 匹配代码块
+  const codeBlockRegex = /```[\s\S]*?```/g
+  
+  let lastIndex = 0
+  let match
+  
+  // 处理代码块
+  while ((match = codeBlockRegex.exec(content)) !== null) {
+    // 添加代码块前的文本
+    if (match.index > lastIndex) {
+      parts.push({ type: 'text', content: content.slice(lastIndex, match.index) })
+    }
+    
+    const codeBlock = match[0]
+    // 检测代码块类型
+    let label = '代码'
+    if (codeBlock.includes('```bash') || codeBlock.includes('```sh')) {
+      label = 'Shell 命令'
+    } else if (codeBlock.includes('```python')) {
+      label = 'Python 代码'
+    } else if (codeBlock.includes('```javascript') || codeBlock.includes('```js')) {
+      label = 'JavaScript 代码'
+    } else if (codeBlock.includes('```html')) {
+      label = 'HTML 代码'
+    } else if (codeBlock.includes('```json')) {
+      label = 'JSON 数据'
+    }
+    
+    parts.push({ type: 'tool', content: codeBlock, label })
+    lastIndex = match.index + codeBlock.length
+  }
+  
+  // 添加剩余文本
+  if (lastIndex < content.length) {
+    parts.push({ type: 'text', content: content.slice(lastIndex) })
+  }
+  
+  return parts.length > 0 ? parts : [{ type: 'text', content }]
+}
 
 function onKeydown(e: KeyboardEvent): void {
   if (e.key !== 'Enter') return
@@ -69,38 +131,94 @@ async function onSend(): Promise<void> {
   if (!content || !activeChannelId.value) return
   sending.value = true
   sendError.value = ''
-  try {
-    const res = await sendMessage(projectId.value, activeChannelId.value, content)
-    // 异步响应：添加 user + pending assistant 消息
-    messages.value = [...messages.value, res.user_message, res.assistant_message]
-    latestMessage.value = res.assistant_message
-    inputText.value = ''
-    // 轮询 assistant 消息状态
-    pollAssistantMessage(res.assistant_message.id)
-  } catch (err) {
-    sendError.value = (err as Error).message || '发送失败'
-  } finally {
-    sending.value = false
+  
+  // 创建临时 assistant 消息用于流式更新
+  const tempAssistantMsg: ChatMessage = {
+    id: `temp-${Date.now()}`,
+    channel_id: activeChannelId.value,
+    role: 'assistant',
+    content: '',
+    attachments: {},
+    status: 'pending',
+    created_at: new Date().toISOString(),
   }
-}
-
-async function pollAssistantMessage(messageId: string): Promise<void> {
-  const maxAttempts = 60 // 最多轮询 60 次（约 60 秒）
-  for (let i = 0; i < maxAttempts; i++) {
-    await new Promise(resolve => setTimeout(resolve, 1000))
+  
+  // 添加 user 消息和临时 assistant 消息
+  const userMsg: ChatMessage = {
+    id: `user-${Date.now()}`,
+    channel_id: activeChannelId.value,
+    role: 'user',
+    content,
+    attachments: [],
+    status: 'ready',
+    created_at: new Date().toISOString(),
+  }
+  messages.value = [...messages.value, userMsg, tempAssistantMsg]
+  inputText.value = ''
+  
+  // 使用流式发送
+  const { eventSource, close } = sendStreamMessage(projectId.value, activeChannelId.value, content)
+  
+  let fullContent = ''
+  
+  eventSource.addEventListener('message', (e) => {
     try {
-      const res = await listMessages(projectId.value, activeChannelId.value!)
-      const msg = res.messages.find(m => m.id === messageId)
-      if (msg && msg.status !== 'pending') {
-        // 更新消息列表
-        messages.value = res.messages
-        latestMessage.value = msg
-        return
+      const data = JSON.parse(e.data)
+      
+      switch (data.type) {
+        case 'user_message':
+          // 更新 user 消息 ID
+          const userIdx = messages.value.findIndex(m => m.id === userMsg.id)
+          if (userIdx >= 0) {
+            messages.value[userIdx] = data.message
+          }
+          break
+          
+        case 'content':
+          // 流式内容 - 更新临时 assistant 消息
+          fullContent += data.content
+          const assistantIdx = messages.value.findIndex(m => m.id === tempAssistantMsg.id)
+          if (assistantIdx >= 0) {
+            messages.value[assistantIdx] = {
+              ...tempAssistantMsg,
+              content: fullContent,
+              status: 'pending',
+            }
+          }
+          break
+          
+        case 'done':
+          // 完成 - 用最终消息替换临时消息
+          const doneIdx = messages.value.findIndex(m => m.id === tempAssistantMsg.id)
+          if (doneIdx >= 0) {
+            messages.value[doneIdx] = data.message
+            latestMessage.value = data.message
+          }
+          sending.value = false
+          close()
+          break
+          
+        case 'error':
+          sendError.value = data.message
+          // 移除临时消息
+          messages.value = messages.value.filter(m => m.id !== tempAssistantMsg.id)
+          sending.value = false
+          close()
+          break
       }
     } catch (err) {
-      console.error('[ChatTabView] poll error:', err)
+      console.error('[SSE] Parse error:', err)
     }
-  }
+  })
+  
+  eventSource.addEventListener('error', (err) => {
+    console.error('[SSE] Connection error:', err)
+    sendError.value = '连接失败'
+    // 移除临时消息
+    messages.value = messages.value.filter(m => m.id !== tempAssistantMsg.id)
+    sending.value = false
+    close()
+  })
 }
 
 async function onChannelSelect(channelId: string): Promise<void> {
@@ -141,7 +259,24 @@ function onChannelDelete(_channelId: string): void {
               :class="['message-item', msg.role]"
             >
               <div class="message-role">{{ msg.role === 'user' ? '你' : 'Hermes' }}</div>
-              <div class="message-content">{{ msg.content }}</div>
+              <div class="message-content">
+                <!-- 工具折叠：检测代码块和命令 -->
+                <template v-for="(part, idx) in parseMessageContent(msg.content)" :key="idx">
+                  <div v-if="part.type === 'tool'" class="tool-block">
+                    <button 
+                      type="button" 
+                      class="tool-toggle"
+                      @click="toggleToolCollapse(msg.id + '-' + idx)"
+                    >
+                      <span class="tool-icon">🔧</span>
+                      <span class="tool-label">{{ part.label }}</span>
+                      <span class="tool-arrow">{{ isToolCollapsed(msg.id + '-' + idx) ? '▶' : '▼' }}</span>
+                    </button>
+                    <pre v-if="!isToolCollapsed(msg.id + '-' + idx)" class="tool-content"><code>{{ part.content }}</code></pre>
+                  </div>
+                  <div v-else class="text-content">{{ part.content }}</div>
+                </template>
+              </div>
               <!-- 显示预览按钮如果有 artifact_id -->
               <div v-if="msg.attachments && (msg.attachments as any).artifact_id" class="message-preview">
                 <ProgramPreview :message="msg" />
@@ -271,6 +406,69 @@ function onChannelDelete(_channelId: string): void {
   margin-top: 0.75rem;
   width: 100%;
 }
+
+/* 工具折叠样式 */
+.tool-block {
+  margin: 0.5rem 0;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.tool-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.5rem 0.75rem;
+  background: #f8fafc;
+  border: none;
+  cursor: pointer;
+  font-size: 0.85rem;
+  color: #475569;
+  transition: background 0.12s;
+}
+
+.tool-toggle:hover {
+  background: #f1f5f9;
+}
+
+.tool-icon {
+  font-size: 1rem;
+}
+
+.tool-label {
+  flex: 1;
+  text-align: left;
+  font-weight: 500;
+}
+
+.tool-arrow {
+  font-size: 0.75rem;
+  color: #94a3b8;
+}
+
+.tool-content {
+  margin: 0;
+  padding: 0.75rem;
+  background: #1e293b;
+  color: #e2e8f0;
+  font-family: 'SF Mono', 'Monaco', 'Inconsolata', 'Fira Mono', monospace;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  overflow-x: auto;
+  border-top: 1px solid #e2e8f0;
+}
+
+.tool-content code {
+  white-space: pre;
+}
+
+.text-content {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 .composer-wrap {
   border-top: 1px solid #e5e7eb;
   background: #fafafa;

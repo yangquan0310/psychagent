@@ -632,6 +632,213 @@ channelsRoute.post('/:cid/messages', async (c) => {
 })
 
 /**
+ * POST /api/projects/:pid/channels/:cid/messages/stream —— 流式发送消息（SSE）
+ * 
+ * 返回 SSE 流，实时推送 Hermes 的响应内容。
+ * 前端使用 EventSource 连接，接收流式消息。
+ */
+channelsRoute.post('/:cid/messages/stream', async (c) => {
+  const userId = userIdOrThrow(c)
+  const projectId = projectIdOrThrow(c)
+  const channelId = messagesChannelIdOrThrow(c)
+
+  const check = await assertProjectOwner(projectId, userId)
+  if (!check.ok) return check.response
+
+  if (!isUuid(channelId)) {
+    return c.json({ error: 'Bad Request', message: 'channel id must be a UUID' }, 400)
+  }
+
+  // 校验 channel 归属
+  const channelRes = await pool.query<{ id: string }>(
+    `SELECT id FROM chat_channels WHERE id = $1 AND project_id = $2`,
+    [channelId, projectId],
+  )
+  if (channelRes.rowCount === 0) {
+    return c.json({ error: 'Not Found', message: 'channel not found' }, 404)
+  }
+
+  // 解析 body
+  let body: SendMessageBody
+  try {
+    body = (await c.req.json()) as SendMessageBody
+  } catch {
+    return c.json({ error: 'Bad Request', message: 'body must be valid JSON' }, 400)
+  }
+
+  if (typeof body.content !== 'string') {
+    return c.json({ error: 'Bad Request', message: 'content is required' }, 400)
+  }
+  const content = body.content.trim()
+  if (content.length === 0) {
+    return c.json({ error: 'Bad Request', message: 'content must not be empty' }, 400)
+  }
+  if (content.length > CONTENT_MAX) {
+    return c.json(
+      { error: 'Bad Request', message: `content too long (max ${CONTENT_MAX})` },
+      400,
+    )
+  }
+
+  // 写 user message
+  const userMsgRes = await pool.query<ChatMessageRow>(
+    `INSERT INTO chat_messages (channel_id, role, content, attachments, status)
+     VALUES ($1, 'user', $2, '[]'::jsonb, 'ready')
+     RETURNING id, channel_id, role, content, attachments, status, created_at`,
+    [channelId, content],
+  )
+
+  if (userMsgRes.rowCount !== 1 || !userMsgRes.rows[0]) {
+    return c.json(
+      { error: 'Internal Server Error', message: 'message insert failed' },
+      500,
+    )
+  }
+
+  // 更新 channel 状态
+  await pool.query(
+    `UPDATE chat_channels SET last_active_at = NOW(), updated_at = NOW() WHERE id = $1`,
+    [channelId],
+  )
+
+  // 查 channel 的 app_id
+  const channelAppRes = await pool.query<{ app_id: string | null }>(
+    `SELECT app_id FROM chat_channels WHERE id = $1`,
+    [channelId],
+  )
+  const app_id = channelAppRes.rows[0]?.app_id
+
+  // 返回 SSE 流式响应
+  const stream = new ReadableStream({
+    async start(controller) {
+      const encoder = new TextEncoder()
+
+      // 发送用户消息
+      controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'user_message', message: userMsgRes.rows[0] })}\n\n`))
+
+      try {
+        // 调用 Hermes 流式响应
+        const baseUrl = env.HERMES_URL || 'http://hermes:8642'
+        const url = `${baseUrl}/v1/chat/completions`
+
+        const systemPrompt = app_id
+          ? `${SYSTEM_PROMPT}\n\n当前 app_id: ${app_id}\n\n## 上传命令\n生成 HTML 后，执行以下命令上传：\ncurl -X POST http://gateway:4000/api/artifact-upload -H "Authorization: Bearer ${env.HERMES_INTERNAL_TOKEN}" -F "file=@/opt/data/workspace/<project>/program.html" -F "app_id=${app_id}" -F "manifest={\\"materials_used\\":[],\\"entry_point\\":\\"main\\",\\"estimated_duration_sec\\":120}"`
+          : SYSTEM_PROMPT
+
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${env.HERMES_API_KEY}`,
+          },
+          body: JSON.stringify({
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content },
+            ],
+            max_tokens: 4096,
+            temperature: 0.7,
+            stream: true,
+          }),
+          signal: AbortSignal.timeout(600_000),
+        })
+
+        if (!res.ok) {
+          const errorText = await res.text().catch(() => 'unknown error')
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'error', message: `Hermes error: ${res.status}` })}\n\n`))
+          controller.close()
+          return
+        }
+
+        // 流式读取 Hermes 响应
+        const reader = res.body?.getReader()
+        if (!reader) {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'error', message: 'No response body' })}\n\n`))
+          controller.close()
+          return
+        }
+
+        const decoder = new TextDecoder()
+        let fullContent = ''
+        let buffer = ''
+
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) break
+
+          buffer += decoder.decode(value, { stream: true })
+          const lines = buffer.split('\n')
+          buffer = lines.pop() || ''
+
+          for (const line of lines) {
+            if (line.startsWith('data: ')) {
+              const data = line.slice(6)
+              if (data === '[DONE]') continue
+
+              try {
+                const chunk = JSON.parse(data)
+                const delta = chunk.choices?.[0]?.delta?.content
+                if (delta) {
+                  fullContent += delta
+                  // 发送流式内容
+                  controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'content', content: delta })}\n\n`))
+                }
+              } catch {
+                // 忽略解析错误
+              }
+            }
+          }
+        }
+
+        // 自动上传 HTML
+        let uploadedArtifactId: string | null = null
+        let htmlContent: string | null = null
+        if (app_id) {
+          const result = await findAndUploadHtml(app_id)
+          if (result) {
+            uploadedArtifactId = result.artifact_id
+            htmlContent = result.html
+          }
+        }
+
+        // 写 assistant message
+        const attachments: Record<string, unknown> = {}
+        if (uploadedArtifactId) {
+          attachments.artifact_id = uploadedArtifactId
+        }
+        if (htmlContent) {
+          attachments.program_js = htmlContent
+        }
+
+        const assistantMsgRes = await pool.query<ChatMessageRow>(
+          `INSERT INTO chat_messages (channel_id, role, content, attachments, status)
+           VALUES ($1, 'assistant', $2, $3, 'ready')
+           RETURNING id, channel_id, role, content, attachments, status, created_at`,
+          [channelId, fullContent, JSON.stringify(attachments)],
+        )
+
+        // 发送完成消息
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'done', message: assistantMsgRes.rows[0], artifact_id: uploadedArtifactId })}\n\n`))
+        controller.close()
+
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'error', message: msg })}\n\n`))
+        controller.close()
+      }
+    },
+  })
+
+  return new Response(stream, {
+    headers: {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache',
+      'Connection': 'keep-alive',
+    },
+  })
+})
+
+/**
  * DELETE /api/projects/:pid/channels/:cid/messages/:mid —— 删除消息
  */
 channelsRoute.delete('/:cid/messages/:mid', async (c) => {
@@ -747,6 +954,7 @@ async function callHermes(userMessage: string, appId?: string): Promise<string> 
         ],
         max_tokens: 4096,
         temperature: 0.7,
+        stream: true,  // 启用流式输出
       }),
       signal: AbortSignal.timeout(600_000), // 10 minutes
     })
@@ -757,11 +965,43 @@ async function callHermes(userMessage: string, appId?: string): Promise<string> 
       return `[Hermes 调用失败] ${res.status}: ${errorText.slice(0, 200)}`
     }
 
-    const json = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string } }>
+    // 流式读取 SSE 响应
+    const reader = res.body?.getReader()
+    if (!reader) {
+      return '[Hermes 未返回内容]'
     }
 
-    return json.choices?.[0]?.message?.content || '[Hermes 未返回内容]'
+    const decoder = new TextDecoder()
+    let fullContent = ''
+    let buffer = ''
+
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split('\n')
+      buffer = lines.pop() || ''
+
+      for (const line of lines) {
+        if (line.startsWith('data: ')) {
+          const data = line.slice(6)
+          if (data === '[DONE]') continue
+
+          try {
+            const chunk = JSON.parse(data)
+            const delta = chunk.choices?.[0]?.delta?.content
+            if (delta) {
+              fullContent += delta
+            }
+          } catch {
+            // 忽略解析错误
+          }
+        }
+      }
+    }
+
+    return fullContent || '[Hermes 未返回内容]'
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     console.error(`[channels] hermes call failed: ${msg}`)
