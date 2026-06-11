@@ -9,6 +9,7 @@
 #   🟡 9229   - gateway Node inspector（v0.3.4 修：dev script 真启 inspector，之前空转发）
 #   🟡 9230   - ops Node inspector（v0.3.4 启用：dev script 启 inspector）
 #   🟡 8642   - Hermes Agent Gateway（Nous Research 开源镜像）
+#   🟡 8644   - Hermes Webhook Platform（v0.3.4 新增）
 #   🟡 9119   - Hermes Agent Dashboard（Web UI 管理 config / API keys / sessions；v0.3.4 启用，127.0.0.1 only）
 #   🟡 5432   - PostgreSQL
 #   🟡 11434  - Ollama LLM
