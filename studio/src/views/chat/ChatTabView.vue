@@ -3,11 +3,6 @@
  * ChatTabView —— "AI 协作" tab 容器（v0.3.4+ Channel 架构）
  *
  * 布局：左侧 channel 列表（ChannelList，可折叠）+ 中间消息流（MessageStream）+ 右侧 preview / code 双面板
- *
- * v0.3.4+：使用 channel API 替代 session API
- * - ChannelList 替代 ChatSidebar
- * - MessageStream 替代 ChatMessageList + ChatComposer
- * - SSE 实时推送替代轮询
  */
 
 import { computed, ref } from 'vue'
@@ -17,6 +12,7 @@ import ChannelList from '@/components/chat/ChannelList.vue'
 import MessageStream from '@/components/chat/MessageStream.vue'
 import ArtifactPreview from '@/components/chat/ArtifactPreview.vue'
 import ProgramCodePanel from '@/views/chat/ProgramCodePanel.vue'
+import { sendMessage } from '@/api/chat'
 import type { ChatMessage } from '@/api/chat'
 
 const route = useRoute()
@@ -25,7 +21,7 @@ const projectId = computed<string>(() => String(route.params.id ?? ''))
 
 const activeChannelId = ref<string | null>(null)
 
-/** sidebar 折叠态：true → 48px，false → 220px */
+/** sidebar 折叠态 */
 const sidebarCollapsed = ref<boolean>(false)
 function onSidebarCollapsedChange(v: boolean): void {
   sidebarCollapsed.value = v
@@ -33,6 +29,41 @@ function onSidebarCollapsedChange(v: boolean): void {
 
 /** 当前 channel 的最新消息（用于右侧 preview） */
 const latestMessage = ref<ChatMessage | null>(null)
+
+/** 输入框状态 */
+const inputText = ref<string>('')
+const sending = ref<boolean>(false)
+const sendError = ref<string>('')
+
+const CONTENT_MAX = 16_000
+const canSend = computed<boolean>(
+  () => !sending.value && inputText.value.trim().length > 0 && inputText.value.length <= CONTENT_MAX,
+)
+
+function onKeydown(e: KeyboardEvent): void {
+  if (e.key !== 'Enter') return
+  if (e.metaKey || e.ctrlKey) return
+  if (e.shiftKey) return
+  e.preventDefault()
+  if (canSend.value) {
+    void onSend()
+  }
+}
+
+async function onSend(): Promise<void> {
+  const content = inputText.value.trim()
+  if (!content || !activeChannelId.value) return
+  sending.value = true
+  sendError.value = ''
+  try {
+    await sendMessage(projectId.value, activeChannelId.value, content)
+    inputText.value = ''
+  } catch (err) {
+    sendError.value = (err as Error).message || '发送失败'
+  } finally {
+    sending.value = false
+  }
+}
 
 function onChannelSelect(channelId: string): void {
   activeChannelId.value = channelId
@@ -60,6 +91,29 @@ function onChannelDelete(_channelId: string): void {
       <template v-if="activeChannelId">
         <div class="messages-wrap">
           <MessageStream :project-id="projectId" :channel-id="activeChannelId" />
+        </div>
+        <div class="composer-wrap">
+          <div class="composer">
+            <textarea
+              v-model="inputText"
+              rows="2"
+              placeholder="输入消息…（Enter 发送，Shift+Enter 换行）"
+              :disabled="sending"
+              @keydown="onKeydown"
+            />
+            <div class="composer-row">
+              <span class="char-count">{{ inputText.length }} / {{ CONTENT_MAX }}</span>
+              <button
+                type="button"
+                class="send-btn"
+                :disabled="!canSend"
+                @click="onSend"
+              >
+                {{ sending ? '发送中…' : '发送' }}
+              </button>
+            </div>
+            <div v-if="sendError" class="send-error">{{ sendError }}</div>
+          </div>
         </div>
       </template>
       <div v-else class="empty">
@@ -109,6 +163,61 @@ function onChannelDelete(_channelId: string): void {
   overflow: hidden;
   display: flex;
   flex-direction: column;
+}
+.composer-wrap {
+  border-top: 1px solid #e5e7eb;
+  background: #fafafa;
+  flex-shrink: 0;
+}
+.composer {
+  padding: 0.65rem 0.85rem 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+.composer textarea {
+  width: 100%;
+  resize: none;
+  min-height: 50px;
+  max-height: 150px;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: 0.9rem;
+  background: #fff;
+  color: #000;
+  box-sizing: border-box;
+}
+.composer textarea:focus {
+  outline: none;
+  border-color: #2563eb;
+}
+.composer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.char-count {
+  font-size: 0.75rem;
+  color: #94a3b8;
+}
+.send-btn {
+  background: #2563eb;
+  color: #fff;
+  border: none;
+  padding: 0.4rem 0.85rem;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 0.9rem;
+}
+.send-btn:disabled {
+  background: #94a3b8;
+  cursor: not-allowed;
+}
+.send-error {
+  font-size: 0.85rem;
+  color: #dc2626;
 }
 .empty {
   margin: auto;
