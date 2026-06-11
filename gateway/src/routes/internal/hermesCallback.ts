@@ -91,6 +91,10 @@ hermesCallbackRoute.post('/callback', async (c) => {
   }
 
   const channel = channelRes.rows[0]
+  if (!channel) {
+    console.warn(`[hermesCallback] channel not found: ${channel_id}`)
+    return c.json({ error: 'Not Found', message: 'channel not found' }, 404)
+  }
 
   // 5) 事务：写消息 + 更新 channel 状态
   const client = await pool.connect()

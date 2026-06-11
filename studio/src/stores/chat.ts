@@ -133,11 +133,21 @@ export const useChatStore = defineStore('chat', () => {
     lastError.value = ''
     try {
       const res = await sendChatMessage(projectId, sessionId, content)
-      // 把 user + assistant 消息并入缓存
+      // v0.3.4+：异步 API 返回 202，消息通过 SSE 推送
+      // 这里只添加用户消息到缓存，助手消息通过 SSE 推送
       const existing = messagesBySession.value[sessionId] ?? []
+      const userMessage: ChatMessage = {
+        id: res.message_id,
+        channel_id: res.channel_id,
+        role: 'user',
+        content,
+        attachments: [],
+        status: 'ready',
+        created_at: new Date().toISOString(),
+      }
       messagesBySession.value = {
         ...messagesBySession.value,
-        [sessionId]: [...existing, res.user_message, res.assistant_message],
+        [sessionId]: [...existing, userMessage],
       }
       return res
     } catch (err) {

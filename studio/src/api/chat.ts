@@ -55,6 +55,9 @@ export interface ChatChannel {
   updated_at: string
 }
 
+/** @deprecated v0.3.4+ 使用 ChatChannel */
+export type ChatSession = ChatChannel
+
 /** v0.3.4+ Message 行 */
 export interface ChatMessage {
   id: string
@@ -271,11 +274,12 @@ export function listChatSessions(_projectId: string): Promise<{ sessions: never[
 }
 
 /** @deprecated v0.3.4+ 使用 createChannel */
-export function createChatSession(
+export async function createChatSession(
   projectId: string,
   appId?: string | null,
 ): Promise<{ session: ChatChannel }> {
-  return createChannel(projectId, appId) as Promise<{ session: ChatChannel }>
+  const res = await createChannel(projectId, appId)
+  return { session: res.channel }
 }
 
 /** @deprecated v0.3.4+ 使用 deleteChannel */

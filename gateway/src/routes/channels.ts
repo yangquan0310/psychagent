@@ -272,7 +272,12 @@ channelsRoute.get('/:cid', async (c) => {
     return c.json({ error: 'Not Found', message: 'channel not found' }, 404)
   }
 
-  return c.json({ channel: channelToDto(result.rows[0]) }, 200)
+  const channel = result.rows[0]
+  if (!channel) {
+    return c.json({ error: 'Not Found', message: 'channel not found' }, 404)
+  }
+
+  return c.json({ channel: channelToDto(channel) }, 200)
 })
 
 // ============================================================
@@ -355,7 +360,12 @@ channelsRoute.patch('/:cid', async (c) => {
     values,
   )
 
-  return c.json({ channel: channelToDto(result.rows[0]) }, 200)
+  const channel = result.rows[0]
+  if (!channel) {
+    return c.json({ error: 'Not Found', message: 'channel not found' }, 404)
+  }
+
+  return c.json({ channel: channelToDto(channel) }, 200)
 })
 
 // ============================================================
@@ -383,6 +393,9 @@ channelsRoute.delete('/:cid', async (c) => {
   }
 
   const channel = existing.rows[0]
+  if (!channel) {
+    return c.json({ error: 'Not Found', message: 'channel not found' }, 404)
+  }
 
   // 事务内：断引用 + 删 channel
   const client = await pool.connect()

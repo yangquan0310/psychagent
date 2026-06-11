@@ -12,7 +12,7 @@
  * v0.3.4+：使用 channel API 替代 session API
  */
 
-import { computed, onMounted, ref, watch } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 
 import ChannelStatusDot from '@/components/chat/ChannelStatusDot.vue'
 import { listChannels, createChannel, deleteChannel } from '@/api/chat'
