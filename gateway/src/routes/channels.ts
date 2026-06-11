@@ -566,15 +566,31 @@ channelsRoute.post('/:cid/messages', async (c) => {
     [channelId],
   )
 
-  // 调用 Hermes 生成回复（同步调用 OpenAI 兼容端点）
-  const assistantContent = await callHermes(content)
+  // 查 channel 的 webhook secret
+  const channelMetaRes = await pool.query<{ meta: Record<string, unknown> }>(
+    `SELECT meta FROM chat_channels WHERE id = $1`,
+    [channelId],
+  )
+  const webhookSecret = (channelMetaRes.rows[0]?.meta as Record<string, unknown>)?.webhook_secret as string || env.HERMES_WEBHOOK_SHARED_SECRET
 
-  // 写 assistant message
+  // 调用 Hermes webhook（异步）
+  const webhookName = `ch-${channelId.slice(0, 8)}`
+  await hermesWebhookClient.sendToChannel(
+    webhookName,
+    {
+      channel_id: channelId,
+      user_message_id: userMsgRes.rows[0].id,
+      content,
+    },
+    webhookSecret,
+  )
+
+  // 创建空 assistant message（status='pending'）
   const assistantMsgRes = await pool.query<ChatMessageRow>(
     `INSERT INTO chat_messages (channel_id, role, content, attachments, status)
-     VALUES ($1, 'assistant', $2, '[]'::jsonb, 'ready')
+     VALUES ($1, 'assistant', '', '[]'::jsonb, 'pending')
      RETURNING id, channel_id, role, content, attachments, status, created_at`,
-    [channelId, assistantContent],
+    [channelId],
   )
 
   return c.json(
@@ -582,7 +598,7 @@ channelsRoute.post('/:cid/messages', async (c) => {
       user_message: userMsgRes.rows[0],
       assistant_message: assistantMsgRes.rows[0],
     },
-    200,
+    202,
   )
 })
 

@@ -70,14 +70,35 @@ async function onSend(): Promise<void> {
   sendError.value = ''
   try {
     const res = await sendMessage(projectId.value, activeChannelId.value, content)
-    // 同步响应：直接添加 user + assistant 消息
+    // 异步响应：添加 user + pending assistant 消息
     messages.value = [...messages.value, res.user_message, res.assistant_message]
     latestMessage.value = res.assistant_message
     inputText.value = ''
+    // 轮询 assistant 消息状态
+    pollAssistantMessage(res.assistant_message.id)
   } catch (err) {
     sendError.value = (err as Error).message || '发送失败'
   } finally {
     sending.value = false
+  }
+}
+
+async function pollAssistantMessage(messageId: string): Promise<void> {
+  const maxAttempts = 60 // 最多轮询 60 次（约 60 秒）
+  for (let i = 0; i < maxAttempts; i++) {
+    await new Promise(resolve => setTimeout(resolve, 1000))
+    try {
+      const res = await listMessages(projectId.value, activeChannelId.value!)
+      const msg = res.messages.find(m => m.id === messageId)
+      if (msg && msg.status !== 'pending') {
+        // 更新消息列表
+        messages.value = res.messages
+        latestMessage.value = msg
+        return
+      }
+    } catch (err) {
+      console.error('[ChatTabView] poll error:', err)
+    }
   }
 }
 

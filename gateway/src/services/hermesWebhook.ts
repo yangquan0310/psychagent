@@ -1,22 +1,16 @@
 /**
  * Hermes Webhook 客户端 —— gateway ↔ Hermes webhook platform 通信
  *
- * v0.3.4：把 "chat session" 概念升级为 Hermes 的 "channel + webhook"，
- * gateway 通过 Hermes webhook platform 发送用户消息、接收 AI 回复。
+ * v0.3.4：通过写入 webhook_subscriptions.json 文件创建 webhook subscription，
+ * 因为 hermes CLI 无法在 gateway 容器内执行。
  *
  * 核心能力：
- * 1. 创建 webhook subscription（per-channel）
- * 2. 发送消息到 webhook（HMAC 签名）
+ * 1. 创建 webhook subscription（per-channel）—— 写入 .hermes/webhook_subscriptions.json
+ * 2. 发送消息到 webhook（HTTP POST + HMAC 签名）
  * 3. 验证 Hermes callback 签名
- *
- * 为什么走 CLI / config 而不走 REST：
- * - Hermes 0.3.x 没有公开的 webhook subscription REST API
- * - 只有 `hermes webhook subscribe` CLI
- * - Gateway 容器内 exec 是最直接路径
  *
  * 安全约束（AGENTS.md）：
  * - HMAC 共享密钥走 .env（HERMES_WEBHOOK_SHARED_SECRET）
- * - ≥32 字符，prod 用 `openssl rand -hex32`
  * - 每个 channel 独立密钥（隔离泄露范围）
  *
  * 用法：
@@ -27,18 +21,19 @@
  */
 
 import { createHmac, timingSafeEqual } from 'node:crypto'
-import { exec } from 'node:child_process'
-import { promisify } from 'node:util'
+import { readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 
 import { env } from '../env.js'
-
-const execAsync = promisify(exec)
 
 /** Hermes webhook 平台地址（容器内） */
 const HERMES_WEBHOOK_URL = process.env.HERMES_WEBHOOK_URL ?? 'http://hermes:8644'
 
-/** 默认超时（ms）——CLI exec 可能比较慢 */
-const CLI_TIMEOUT_MS = 30_000
+/** .hermes 目录路径（bind mount） */
+const HERMES_DATA_DIR = process.env.HERMES_DATA_DIR ?? '/opt/data'
+
+/** webhook_subscriptions.json 路径 */
+const WEBHOOK_SUBS_FILE = join(HERMES_DATA_DIR, 'webhook_subscriptions.json')
 
 /** 回调 payload 中的消息结构 */
 export interface WebhookMessage {
@@ -56,16 +51,26 @@ export interface WebhookCallbackPayload {
   status?: string
 }
 
+/** webhook subscription 结构 */
+interface WebhookSubscription {
+  description: string
+  events: string[]
+  secret: string
+  prompt: string
+  skills: string[]
+  deliver: string
+  created_at: string
+  deliver_extra: {
+    chat_id: string
+  }
+}
+
 class HermesWebhookClient {
   /**
    * 创建 webhook subscription（per-channel）
    *
-   * 调 Hermes CLI：
-   *   hermes webhook subscribe <channel-name>
-   *     --prompt "用户消息：{content}，项目上下文：{project_context}"
-   *     --deliver "custom"
-   *     --deliver-chat-id "<gateway-callback-url>"
-   *     --secret "${HERMES_WEBHOOK_SHARED_SECRET}"
+   * 通过写入 .hermes/webhook_subscriptions.json 创建 subscription，
+   * hermes 会自动加载新的 subscription。
    *
    * @param name channel 唯一标识（对应 /webhooks/<name>）
    * @param promptTemplate prompt 模板（支持 {user.content} 等变量）
@@ -78,31 +83,34 @@ class HermesWebhookClient {
     deliverUrl: string,
     secret: string,
   ): Promise<void> {
-    const cmd = [
-      'hermes',
-      'webhook',
-      'subscribe',
-      name,
-      `--prompt "${promptTemplate.replace(/"/g, '\\"')}"`,
-      '--deliver "custom"',
-      `--deliver-chat-id "${deliverUrl}"`,
-      `--secret "${secret}"`,
-    ].join(' ')
-
     console.log(`[hermesWebhook] creating channel: ${name}`)
 
     try {
-      const { stdout, stderr } = await execAsync(cmd, {
-        timeout: CLI_TIMEOUT_MS,
-        env: {
-          ...process.env,
-          HERMES_URL: env.HERMES_URL,
-        },
-      })
-
-      if (stderr && !stderr.includes('already exists')) {
-        console.warn(`[hermesWebhook] stderr: ${stderr}`)
+      // 读取现有 subscriptions
+      let subscriptions: Record<string, WebhookSubscription> = {}
+      try {
+        const content = await readFile(WEBHOOK_SUBS_FILE, 'utf-8')
+        subscriptions = JSON.parse(content)
+      } catch {
+        // 文件不存在，从空对象开始
       }
+
+      // 添加新 subscription
+      subscriptions[name] = {
+        description: `Agent-created subscription: ${name}`,
+        events: [],
+        secret,
+        prompt: promptTemplate,
+        skills: [],
+        deliver: 'custom',
+        created_at: new Date().toISOString(),
+        deliver_extra: {
+          chat_id: deliverUrl,
+        },
+      }
+
+      // 写回文件
+      await writeFile(WEBHOOK_SUBS_FILE, JSON.stringify(subscriptions, null, 2))
 
       console.log(`[hermesWebhook] channel created: ${name}`)
     } catch (err) {
@@ -118,18 +126,18 @@ class HermesWebhookClient {
    * @param name channel 唯一标识
    */
   async deleteChannel(name: string): Promise<void> {
-    const cmd = `hermes webhook unsubscribe ${name}`
-
     console.log(`[hermesWebhook] deleting channel: ${name}`)
 
     try {
-      await execAsync(cmd, {
-        timeout: CLI_TIMEOUT_MS,
-        env: {
-          ...process.env,
-          HERMES_URL: env.HERMES_URL,
-        },
-      })
+      // 读取现有 subscriptions
+      const content = await readFile(WEBHOOK_SUBS_FILE, 'utf-8')
+      const subscriptions: Record<string, WebhookSubscription> = JSON.parse(content)
+
+      // 删除 subscription
+      delete subscriptions[name]
+
+      // 写回文件
+      await writeFile(WEBHOOK_SUBS_FILE, JSON.stringify(subscriptions, null, 2))
 
       console.log(`[hermesWebhook] channel deleted: ${name}`)
     } catch (err) {
