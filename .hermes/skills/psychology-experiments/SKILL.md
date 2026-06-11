@@ -286,30 +286,30 @@ bash /opt/data/skills/psychology-experiments/scripts/setup-local-libs.sh
 
 **重要：生成 HTML 后，必须上传到 gateway，让用户能在平台预览和运行。**
 
-### 上传步骤（简单 3 步）
+### 上传步骤（简单 2 步）
 
 1. **生成 HTML 文件**：在 `/opt/data/workspace/<project>/` 目录创建完整的 jsPsych 实验 HTML
 
-2. **上传到 gateway**：执行以下 curl 命令
+2. **调用上传脚本**：
 ```bash
-curl -X POST http://gateway:4000/api/artifact-upload \
-  -H "Authorization: Bearer ${HERMES_INTERNAL_TOKEN}" \
-  -F "file=@/opt/data/workspace/<project>/program.html" \
-  -F "app_id=<app_id>" \
-  -F "manifest={\"materials_used\":[],\"entry_point\":\"main\",\"estimated_duration_sec\":120}"
+bash /opt/data/skills/psychology-experiments/scripts/upload-to-gateway.sh \
+  /opt/data/workspace/<project>/program.html \
+  <app_id>
 ```
 
-3. **返回结果**：上传成功会返回 `{"artifact_id":"xxx","version":1,...}`
+脚本会自动：
+- 读取 HERMES_INTERNAL_TOKEN 环境变量
+- 上传 HTML 到 gateway
+- 返回上传结果
 
-### 关键参数说明
+### 参数说明
 
 - **app_id**：系统提示中会提供当前 channel 的 app_id
-- **manifest**：JSON 字符串，包含 entry_point 和 estimated_duration_sec
 - **HERMES_INTERNAL_TOKEN**：从环境变量读取，用于鉴权
 
 ### 上传失败时
 
-如果上传失败（401/404/500），告诉用户：
+如果上传失败，告诉用户：
 - HTML 文件已保存到 `/opt/data/workspace/<project>/`
 - 用户可以在本地运行：`cd /opt/data/workspace/<project> && python3 -m http.server 8000`
 
