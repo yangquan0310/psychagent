@@ -59,7 +59,7 @@ function onChannelDelete(_channelId: string): void {
     <section class="chat-main">
       <template v-if="activeChannelId">
         <div class="messages-wrap">
-          <MessageStream :channel-id="activeChannelId" />
+          <MessageStream :project-id="projectId" :channel-id="activeChannelId" />
         </div>
       </template>
       <div v-else class="empty">

@@ -156,19 +156,19 @@ export function deleteChannel(projectId: string, channelId: string): Promise<voi
 // Message CRUD
 // ============================================================
 
-function messageListUrl(channelId: string): string {
-  return `/api/channels/${encodeURIComponent(channelId)}/messages`
+function messageListUrl(projectId: string, channelId: string): string {
+  return `/api/projects/${encodeURIComponent(projectId)}/channels/${encodeURIComponent(channelId)}/messages`
 }
 
-function messageUrl(channelId: string, messageId: string): string {
-  return `/api/channels/${encodeURIComponent(channelId)}/messages/${encodeURIComponent(messageId)}`
+function messageUrl(projectId: string, channelId: string, messageId: string): string {
+  return `/api/projects/${encodeURIComponent(projectId)}/channels/${encodeURIComponent(channelId)}/messages/${encodeURIComponent(messageId)}`
 }
 
 /**
  * 列出 channel 的消息
  */
-export function listMessages(channelId: string): Promise<{ messages: ChatMessage[] }> {
-  return apiFetch(messageListUrl(channelId), { method: 'GET' })
+export function listMessages(projectId: string, channelId: string): Promise<{ messages: ChatMessage[] }> {
+  return apiFetch(messageListUrl(projectId, channelId), { method: 'GET' })
 }
 
 /**
@@ -179,6 +179,7 @@ export function listMessages(channelId: string): Promise<{ messages: ChatMessage
  * - attachments: File[]（可选）
  */
 export function sendMessage(
+  projectId: string,
   channelId: string,
   content: string,
   attachments?: File[],
@@ -190,14 +191,14 @@ export function sendMessage(
     for (const file of attachments) {
       formData.append('attachments[]', file)
     }
-    return apiFetch(messageListUrl(channelId), {
+    return apiFetch(messageListUrl(projectId, channelId), {
       method: 'POST',
       body: formData,
     })
   }
 
   // JSON
-  return apiFetch(messageListUrl(channelId), {
+  return apiFetch(messageListUrl(projectId, channelId), {
     method: 'POST',
     body: { content },
   })
@@ -206,8 +207,8 @@ export function sendMessage(
 /**
  * 删除消息
  */
-export function deleteMessage(channelId: string, messageId: string): Promise<void> {
-  return apiFetch<void>(messageUrl(channelId, messageId), { method: 'DELETE' })
+export function deleteMessage(projectId: string, channelId: string, messageId: string): Promise<void> {
+  return apiFetch<void>(messageUrl(projectId, channelId, messageId), { method: 'DELETE' })
 }
 
 // ============================================================
@@ -219,7 +220,7 @@ export function deleteMessage(channelId: string, messageId: string): Promise<voi
  *
  * 用法：
  * ```ts
- * const unsubscribe = subscribeToMessages(channelId, (message) => {
+ * const unsubscribe = subscribeToMessages(projectId, channelId, (message) => {
  *   console.log('New message:', message)
  *   // 渲染消息...
  * })
@@ -228,19 +229,21 @@ export function deleteMessage(channelId: string, messageId: string): Promise<voi
  * unsubscribe()
  * ```
  *
+ * @param projectId project ID
  * @param channelId channel ID
  * @param onMessage 收到新消息时的回调
  * @param onError 错误回调（可选）
  * @returns 取消订阅函数
  */
 export function subscribeToMessages(
+  projectId: string,
   channelId: string,
   onMessage: (message: ChatMessage) => void,
   onError?: (error: Event) => void,
 ): () => void {
   const token = getToken()
   const baseUrl = import.meta.env.VITE_API_BASE_URL || ''
-  const url = `${baseUrl}/api/channels/${encodeURIComponent(channelId)}/messages?stream=true${token ? `&token=${token}` : ''}`
+  const url = `${baseUrl}/api/projects/${encodeURIComponent(projectId)}/channels/${encodeURIComponent(channelId)}/messages?stream=true${token ? `&token=${token}` : ''}`
 
   const eventSource = new EventSource(url)
 
@@ -292,17 +295,17 @@ export function apiDeleteSession(
 
 /** @deprecated v0.3.4+ 使用 listMessages */
 export function listChatMessages(
-  _projectId: string,
-  sessionId: string,
+  projectId: string,
+  channelId: string,
 ): Promise<{ messages: ChatMessage[] }> {
-  return listMessages(sessionId)
+  return listMessages(projectId, channelId)
 }
 
 /** @deprecated v0.3.4+ 使用 sendMessage（异步 202） */
 export function sendChatMessage(
-  _projectId: string,
-  sessionId: string,
+  projectId: string,
+  channelId: string,
   content: string,
 ): Promise<SendMessageResponse> {
-  return sendMessage(sessionId, content)
+  return sendMessage(projectId, channelId, content)
 }

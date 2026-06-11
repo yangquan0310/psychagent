@@ -18,6 +18,7 @@ import { listMessages, subscribeToMessages } from '@/api/chat'
 import type { ChatMessage } from '@/api/chat'
 
 const props = defineProps<{
+  projectId: string
   channelId: string | null
 }>()
 
@@ -37,7 +38,7 @@ async function loadMessages(): Promise<void> {
   loading.value = true
   error.value = ''
   try {
-    const res = await listMessages(props.channelId)
+    const res = await listMessages(props.projectId, props.channelId)
     messages.value = res.messages
     await scrollToBottom()
   } catch (err) {
@@ -53,6 +54,7 @@ function connectSSE(): void {
   if (!props.channelId) return
 
   unsubscribe = subscribeToMessages(
+    props.projectId,
     props.channelId,
     (message) => {
       // 避免重复添加（SSE 可能重复推送）
