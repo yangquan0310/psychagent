@@ -115,6 +115,12 @@ CREATE INDEX IF NOT EXISTS idx_chat_sessions_project ON chat_sessions(project_id
 -- 表 6b: chat_channels —— v0.3.4+ Hermes channel 映射
 -- 每个 channel 对应一个 Hermes webhook route
 -- =============================================================
+
+-- updated_at 自动维护 trigger（先定义函数，再建表）
+CREATE OR REPLACE FUNCTION touch_updated_at() RETURNS TRIGGER AS $$
+BEGIN NEW.updated_at = NOW(); RETURN NEW; END;
+$$ LANGUAGE plpgsql;
+
 CREATE TABLE IF NOT EXISTS chat_channels (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   project_id UUID REFERENCES projects(id) ON DELETE CASCADE NOT NULL,
@@ -231,12 +237,8 @@ CREATE TABLE IF NOT EXISTS run_data (
 CREATE INDEX IF NOT EXISTS idx_run_data_run ON run_data(run_id, key);
 
 -- =============================================================
--- updated_at 自动维护 trigger
+-- projects 表 updated_at trigger
 -- =============================================================
-CREATE OR REPLACE FUNCTION touch_updated_at() RETURNS TRIGGER AS $$
-BEGIN NEW.updated_at = NOW(); RETURN NEW; END;
-$$ LANGUAGE plpgsql;
-
 DROP TRIGGER IF EXISTS projects_touch ON projects;
 CREATE TRIGGER projects_touch BEFORE UPDATE ON projects
   FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
