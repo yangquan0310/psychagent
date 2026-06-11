@@ -11,6 +11,7 @@ import { useRoute } from 'vue-router'
 import ChannelList from '@/components/chat/ChannelList.vue'
 import ArtifactPreview from '@/components/chat/ArtifactPreview.vue'
 import ProgramCodePanel from '@/views/chat/ProgramCodePanel.vue'
+import ProgramPreview from '@/views/chat/ProgramPreview.vue'
 import { sendMessage, listMessages } from '@/api/chat'
 import type { ChatMessage } from '@/api/chat'
 
@@ -141,6 +142,10 @@ function onChannelDelete(_channelId: string): void {
             >
               <div class="message-role">{{ msg.role === 'user' ? '你' : 'Hermes' }}</div>
               <div class="message-content">{{ msg.content }}</div>
+              <!-- 显示预览按钮如果有 artifact_id -->
+              <div v-if="msg.attachments && (msg.attachments as any).artifact_id" class="message-preview">
+                <ProgramPreview :message="msg" />
+              </div>
             </div>
           </div>
         </div>
@@ -261,6 +266,10 @@ function onChannelDelete(_channelId: string): void {
   line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
+}
+.message-preview {
+  margin-top: 0.75rem;
+  width: 100%;
 }
 .composer-wrap {
   border-top: 1px solid #e5e7eb;
