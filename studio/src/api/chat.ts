@@ -239,29 +239,81 @@ export function sendStreamMessage(
   projectId: string,
   channelId: string,
   content: string,
-): { eventSource: EventSource; close: () => void } {
+): { eventSource: { addEventListener: (type: string, handler: (e: any) => void) => void }; close: () => void } {
   const token = getToken()
   const baseUrl = import.meta.env.VITE_API_BASE_URL || ''
   const url = `${baseUrl}${messageStreamUrl(projectId, channelId)}${token ? `?token=${token}` : ''}`
 
-  // 使用 fetch 发送 POST 请求，然后创建 EventSource 接收 SSE
-  const eventSource = new EventSource(url)
+  const listeners: Record<string, ((e: any) => void)[]> = {}
+  let aborted = false
+  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null
 
-  // 发送 POST 请求
-  fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': token ? `Bearer ${token}` : '',
+  const eventSource = {
+    addEventListener(type: string, handler: (e: any) => void) {
+      if (!listeners[type]) listeners[type] = []
+      listeners[type].push(handler)
     },
-    body: JSON.stringify({ content }),
-  }).catch((err) => {
-    console.error('[SSE] POST request failed:', err)
-  })
+  }
+
+  function dispatch(type: string, data: string) {
+    const handlers = listeners[type] ?? []
+    for (const h of handlers) h({ data })
+  }
+
+  async function run() {
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': token ? `Bearer ${token}` : '',
+        },
+        body: JSON.stringify({ content }),
+      })
+
+      if (!res.ok) {
+        dispatch('error', JSON.stringify({ message: `HTTP ${res.status}` }))
+        return
+      }
+
+      reader = res.body!.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+
+      while (!aborted) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+
+        const lines = buffer.split('\n')
+        buffer = lines.pop()!
+
+        for (const line of lines) {
+          if (line.startsWith('data: ')) {
+            dispatch('message', line.slice(6))
+          }
+        }
+      }
+
+      if (buffer.startsWith('data: ')) {
+        dispatch('message', buffer.slice(6))
+      }
+    } catch (err) {
+      if (!aborted) {
+        console.error('[SSE] Stream error:', err)
+        dispatch('error', JSON.stringify({ message: (err as Error).message || '连接失败' }))
+      }
+    }
+  }
+
+  run()
 
   return {
     eventSource,
-    close: () => eventSource.close(),
+    close: () => {
+      aborted = true
+      reader?.cancel()
+    },
   }
 }
 
